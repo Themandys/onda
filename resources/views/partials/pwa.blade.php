@@ -19,6 +19,19 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <script>
     if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => navigator.serviceWorker.register(@js('/sw.js?v='.$serviceWorkerVersion)).catch(() => {}), { once: true });
+        const refreshOfflineShell = async () => {
+            try {
+                const registration = await navigator.serviceWorker.ready;
+                (registration.active || registration.waiting)?.postMessage({ type: 'cache-offline-page' });
+            } catch {}
+        };
+
+        window.addEventListener('online', refreshOfflineShell);
+        window.addEventListener('load', async () => {
+            try {
+                await navigator.serviceWorker.register(@js('/sw.js?v='.$serviceWorkerVersion));
+                if (navigator.onLine) refreshOfflineShell();
+            } catch {}
+        }, { once: true });
     }
 </script>

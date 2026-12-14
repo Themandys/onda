@@ -4,10 +4,10 @@ namespace App\Livewire\Auth;
 
 use App\Models\User;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
@@ -48,7 +48,7 @@ class Register extends Component
         $data = $this->validate(
             [
                 'name' => ['required', 'string', 'max:60'],
-                'email' => ['required', 'string', 'email', 'max:255', Rule::unique(User::class)],
+                'email' => ['required', 'string', 'email', 'max:255'],
                 'password' => ['required', 'string', 'confirmed', Password::min(8)],
             ],
             [
@@ -56,16 +56,29 @@ class Register extends Component
                 'name.max' => 'Máximo 60 caracteres.',
                 'email.required' => 'Escribe tu correo.',
                 'email.email' => 'Ese correo no parece válido.',
-                'email.unique' => 'Ya hay una cuenta con ese correo. Inicia sesión.',
                 'password.required' => 'Elige una contraseña.',
                 'password.confirmed' => 'Las contraseñas no coinciden.',
                 'password.min' => 'La contraseña debe tener al menos 8 caracteres.',
             ],
         );
 
+        if (User::emailIsTaken($data['email'])) {
+            throw ValidationException::withMessages([
+                'email' => 'Ya hay una cuenta con ese correo. Inicia sesión.',
+            ]);
+        }
+
         RateLimiter::hit($throttleKey, 3600);
 
-        Auth::login(User::create($data), remember: true);
+        try {
+            $user = User::create($data);
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'email' => 'Ya hay una cuenta con ese correo. Inicia sesión.',
+            ]);
+        }
+
+        Auth::login($user, remember: true);
         session()->regenerate();
 
         $this->redirectRoute('home');

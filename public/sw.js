@@ -38,11 +38,18 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
     event.waitUntil(
-        caches
-            .keys()
+        precache()
+            .then(() => caches.keys())
             .then((keys) => Promise.all(keys.filter((key) => key.startsWith('onda-shell-') && key !== SHELL).map((key) => caches.delete(key))))
+            .catch(() => {})
             .then(() => self.clients.claim()),
     );
+});
+
+self.addEventListener('message', (event) => {
+    if (event.data?.type === 'cache-offline-page') {
+        event.waitUntil(precache().catch(() => {}));
+    }
 });
 
 function unavailable() {

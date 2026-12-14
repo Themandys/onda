@@ -30,6 +30,7 @@ const state = {
     seeking: false,
     audioUrl: null,
     coverUrls: new Map(),
+    storageError: false,
 };
 
 /* ---------- Utilidades ---------- */
@@ -80,7 +81,14 @@ const currentTrack = () => state.tracks[state.order[state.position]] ?? null;
 
 function loadTracks() {
     return new Promise((resolve) => {
-        if (!('indexedDB' in window)) return resolve([]);
+        let settled = false;
+        const finish = (tracks) => {
+            if (settled) return;
+            settled = true;
+            resolve(tracks);
+        };
+
+        if (!('indexedDB' in window)) return finish(null);
 
         const request = indexedDB.open(DB_NAME, 1);
 
@@ -89,18 +97,39 @@ function loadTracks() {
                 request.result.createObjectStore(STORE, { keyPath: 'video_id' });
             }
         };
-        request.onerror = () => resolve([]);
+        request.onerror = () => finish(null);
+        request.onblocked = () => finish(null);
         request.onsuccess = () => {
             const db = request.result;
-            const read = db.transaction(STORE, 'readonly').objectStore(STORE).getAll();
-
-            read.onerror = () => resolve([]);
-            read.onsuccess = () => {
+            if (settled) {
                 db.close();
-                resolve((read.result || [])
-                    .filter((track) => track?.blob instanceof Blob && track.blob.size > 0)
-                    .sort((a, b) => (b.saved_at || 0) - (a.saved_at || 0)));
-            };
+                return;
+            }
+
+            try {
+                const transaction = db.transaction(STORE, 'readonly');
+                const read = transaction.objectStore(STORE).getAll();
+
+                read.onerror = () => {
+                    db.close();
+                    finish(null);
+                };
+                transaction.onerror = () => {
+                    db.close();
+                    finish(null);
+                };
+                read.onsuccess = () => {
+                    const tracks = (read.result || [])
+                        .filter((track) => track?.blob instanceof Blob && track.blob.size > 0)
+                        .sort((a, b) => (b.saved_at || 0) - (a.saved_at || 0));
+
+                    db.close();
+                    finish(tracks);
+                };
+            } catch {
+                db.close();
+                finish(null);
+            }
         };
     });
 }
@@ -131,9 +160,19 @@ function renderList() {
     const count = state.tracks.length;
     const bytes = state.tracks.reduce((sum, track) => sum + (track.size_bytes || track.blob.size), 0);
 
-    ui.summary.textContent = count
-        ? `${count} ${count === 1 ? 'canción guardada' : 'canciones guardadas'} en este dispositivo · ${megabytes(bytes)} MB`
-        : 'No hay canciones guardadas en este dispositivo.';
+    ui.summary.textContent = state.storageError
+        ? 'No se pudo leer el almacenamiento de este navegador.'
+        : count
+            ? count + ' ' + (count === 1 ? 'canción guardada' : 'canciones guardadas') + ' en este dispositivo · ' + megabytes(bytes) + ' MB'
+            : 'No hay canciones guardadas en este dispositivo.';
+
+    ui['empty-title'].textContent = state.storageError
+        ? 'No se pudo acceder a las canciones guardadas'
+        : 'Todavía no hay canciones guardadas aquí';
+    ui['empty-help'].textContent = state.storageError
+        ? 'El almacenamiento del navegador está bloqueado o tuvo un error. Revisa los permisos del sitio y vuelve a intentarlo.'
+        : 'Cuando tengas conexión, abre el menú «···» de una canción y elige «Guardar sin internet». Las canciones se guardan solo en este dispositivo y navegador.';
+    ui['retry-storage'].classList.toggle('hidden', !state.storageError);
 
     ui.empty.classList.toggle('hidden', count > 0);
     ui.list.classList.toggle('hidden', count === 0);
@@ -147,9 +186,9 @@ function renderList() {
         row.querySelector('.track-index').textContent = String(index + 1);
         row.querySelector('[data-title]').textContent = track.title || 'Canción';
         row.querySelector('[data-artist]').textContent = track.artist || '';
-        row.querySelector('[data-size]').textContent = `${megabytes(track.size_bytes || track.blob.size)} MB`;
+        row.querySelector('[data-size]').textContent = megabytes(track.size_bytes || track.blob.size) + ' MB';
         row.querySelector('[data-duration]').textContent = track.duration > 0 ? clock(track.duration) : '';
-        row.querySelectorAll('[data-play]').forEach((button) => button.setAttribute('aria-label', `Reproducir ${track.title || 'canción'}`));
+        row.querySelectorAll('[data-play]').forEach((button) => button.setAttribute('aria-label', 'Reproducir ' + (track.title || 'canción')));
         showCover(row.querySelector('[data-cover]'), track);
 
         return row;
@@ -415,8 +454,19 @@ async function boot() {
     setShuffle(Boolean(saved.shuffle));
     setRepeat(Boolean(saved.repeat));
 
-    state.tracks = await loadTracks();
+    const tracks = await loadTracks();
+    state.storageError = tracks === null;
+    state.tracks = tracks || [];
     renderList();
 }
+
+ui['retry-storage'].addEventListener('click', async () => {
+    ui['retry-storage'].disabled = true;
+    const tracks = await loadTracks();
+    state.storageError = tracks === null;
+    state.tracks = tracks || [];
+    renderList();
+    ui['retry-storage'].disabled = false;
+});
 
 boot();

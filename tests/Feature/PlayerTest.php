@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Livewire\Player;
 use App\Models\ExcludedTrack;
+use App\Models\Favorite;
 use App\Models\Play;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -102,5 +103,16 @@ class PlayerTest extends TestCase
     private function item(string $videoId, string $title, string $artist): array
     {
         return ['url' => '/watch?v='.$videoId, 'type' => 'stream', 'title' => $title, 'uploaderName' => $artist, 'duration' => 200];
+    }
+
+    public function test_the_player_knows_whether_the_loaded_track_is_a_favorite(): void
+    {
+        Favorite::create(self::TRACK);
+
+        Livewire::test(Player::class)
+            ->call('isFavorite', self::TRACK['video_id'])
+            ->assertReturned(true)
+            ->call('isFavorite', 'dQw4w9WgXcQ')
+            ->assertReturned(false);
     }
 }

@@ -7,6 +7,7 @@ use App\Livewire\Concerns\InteractsWithLibrary;
 use App\Models\Favorite;
 use App\Models\OfflineTrack;
 use App\Models\Play;
+use App\Models\UploadedTrack;
 use App\Services\ChartService;
 use App\Services\MusicStreamingService;
 use Illuminate\Contracts\View\View;
@@ -21,8 +22,9 @@ use Livewire\Component;
  * componente ni su <audio> se destruyen al navegar con wire:navigate.
  *
  * Todo el estado de reproducción (cola, posición, volumen) está en el
- * navegador; el servidor solo resuelve URLs de stream, guarda favoritos y
- * anota lo que se ha escuchado.
+ * navegador y la música suena en el reproductor oficial de YouTube; el
+ * servidor guarda favoritos, anota lo que se ha escuchado y resuelve el audio
+ * de las canciones que se guardan en el dispositivo.
  */
 class Player extends Component
 {
@@ -35,10 +37,11 @@ class Player extends Component
     private const DJ_POPULAR_TRACKS = 4;
 
     /**
-     * Lo llama el JavaScript del reproductor: `await $wire.resolveStream(id, fresh)`.
+     * Resuelve el audio de una canción para guardarla en el dispositivo
+     * (`await $wire.resolveStream(id, fresh)`). La reproducción normal no pasa
+     * por aquí: suena en el reproductor oficial de YouTube.
      *
-     * Con $fresh = true se salta la caché; es la petición "silenciosa" que
-     * hace el reproductor cuando la URL actual falla o ha caducado.
+     * Con $fresh = true se salta la caché.
      *
      * @return array{ok: bool, message?: string, stream?: array<string, mixed>, is_favorite?: bool}
      */
@@ -46,6 +49,28 @@ class Player extends Component
     #[Renderless]
     public function resolveStream(string $videoId, bool $fresh = false): array
     {
+        $uploaded = UploadedTrack::where('video_id', $videoId)->first();
+
+        if ($uploaded) {
+            return [
+                'ok' => true,
+                'stream' => [
+                    'video_id' => $videoId,
+                    'title' => $uploaded->title,
+                    'artist' => $uploaded->artist,
+                    'sources' => [[
+                        'url' => route('download', ['videoId' => $videoId], absolute: false),
+                        'mime_type' => $uploaded->mime_type,
+                        'codec' => null,
+                        'bitrate' => 0,
+                        'quality' => 'Archivo de tu biblioteca',
+                        'kind' => 'audio',
+                    ]],
+                ],
+                'is_favorite' => Favorite::where('video_id', $videoId)->exists(),
+            ];
+        }
+
         try {
             $stream = app(MusicStreamingService::class)->getStream($videoId, $fresh);
         } catch (MusicStreamingException|InvalidArgumentException $e) {
@@ -62,6 +87,16 @@ class Player extends Component
             'stream' => Arr::except($stream, 'instance'),
             'is_favorite' => Favorite::where('video_id', $videoId)->exists(),
         ];
+    }
+
+    /**
+     * Lo llama el reproductor al cargar una canción, para pintar su corazón.
+     */
+    #[Async]
+    #[Renderless]
+    public function isFavorite(string $videoId): bool
+    {
+        return Favorite::where('video_id', $videoId)->exists();
     }
 
     /**

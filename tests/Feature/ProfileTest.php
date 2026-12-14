@@ -6,6 +6,7 @@ use App\Livewire\Profile;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -107,6 +108,34 @@ class ProfileTest extends TestCase
 
         $this->assertSame('guitar', $user->refresh()->avatar);
         Storage::disk('public')->assertMissing($photo);
+    }
+
+    public function test_profile_email_is_normalized_before_saving(): void
+    {
+        $user = User::factory()->create();
+
+        Livewire::actingAs($user)
+            ->test(Profile::class)
+            ->set('email', '  ADA@Example.com  ')
+            ->call('saveProfile')
+            ->assertHasNoErrors();
+
+        $this->assertSame('ada@example.com', $user->refresh()->email);
+    }
+
+    public function test_profile_rejects_a_case_insensitive_email_collision(): void
+    {
+        $user = User::factory()->create(['email' => 'first@example.com']);
+        $other = User::factory()->create(['email' => 'second@example.com']);
+        DB::table('users')->where('id', $other->id)->update(['email' => 'Second@Example.com']);
+
+        Livewire::actingAs($user)
+            ->test(Profile::class)
+            ->set('email', 'SECOND@example.com')
+            ->call('saveProfile')
+            ->assertSee('Ese correo ya está en uso.');
+
+        $this->assertSame('first@example.com', $user->refresh()->email);
     }
 
     public function test_new_accounts_start_with_the_dark_theme(): void

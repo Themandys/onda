@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Models\User;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -163,21 +164,32 @@ class Profile extends Component
 
         $validated = $this->validate([
             'name' => ['required', 'string', 'max:80'],
-            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'email' => ['required', 'email', 'max:255'],
             'bio' => ['nullable', 'string', 'max:160'],
         ], [
             'name.required' => 'Escribe tu nombre.',
             'email.required' => 'Escribe tu correo electrónico.',
             'email.email' => 'Escribe un correo electrónico válido.',
-            'email.unique' => 'Ese correo ya está en uso.',
             'bio.max' => 'La biografía puede tener hasta 160 caracteres.',
         ]);
 
-        $user->update([
-            'name' => $validated['name'],
-            'email' => $validated['email'],
-            'bio' => $validated['bio'] ?? '',
-        ]);
+        if (User::emailIsTaken($validated['email'], $user->id)) {
+            throw ValidationException::withMessages([
+                'email' => 'Ese correo ya está en uso.',
+            ]);
+        }
+
+        try {
+            $user->update([
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+                'bio' => $validated['bio'] ?? '',
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'email' => 'Ese correo ya está en uso.',
+            ]);
+        }
 
         $this->announceAvatar();
         $this->dispatch('toast', message: 'Perfil actualizado');

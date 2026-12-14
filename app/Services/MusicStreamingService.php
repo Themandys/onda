@@ -246,6 +246,7 @@ class MusicStreamingService
     {
         $found = array_fill_keys(array_keys($queries), null);
         $pending = array_filter(array_map(fn (string $query) => Str::squish($query), $queries));
+        $allQueries = $pending;
 
         foreach ($this->candidates('search', null) as $instance) {
             if ($pending === []) {
@@ -271,9 +272,11 @@ class MusicStreamingService
                 $found[$key] = collect($response->json('items'))
                     ->filter(fn ($item) => is_array($item) && ($item['type'] ?? 'stream') === 'stream')
                     ->map(fn (array $item) => $this->mapSearchItem($item))
-                    ->first(fn (?array $track) => $track !== null);
+                    ->first(fn (?array $track) => $track !== null && $this->matchesLookupQuery($pending[$key], $track));
 
-                unset($pending[$key]);
+                if ($found[$key] !== null) {
+                    unset($pending[$key]);
+                }
             }
 
             if ($answered === 0) {
@@ -282,7 +285,87 @@ class MusicStreamingService
             }
         }
 
+        if ($this->innertubeEnabled && in_array(null, $found, true)) {
+            $found = $this->fillLookupResultsViaInnertube($found, $allQueries);
+        }
+
         return $found;
+    }
+
+    /**
+     * Completa las consultas que Piped no resolvió usando la búsqueda pública de YouTube.
+     *
+     * @param  array<array-key, array{video_id: string, title: string, artist: string, thumbnail_url: string, duration: int}|null>  $found
+     * @param  array<array-key, string>  $queries
+     * @return array<array-key, array{video_id: string, title: string, artist: string, thumbnail_url: string, duration: int}|null>
+     */
+    private function fillLookupResultsViaInnertube(array $found, array $queries): array
+    {
+        $context = [
+            'client' => [
+                'clientName' => 'WEB',
+                'clientVersion' => '2.20250101.00.00',
+                'hl' => 'es',
+                'gl' => 'US',
+            ],
+        ];
+
+        foreach (array_chunk(array_keys(array_filter($found, fn (?array $track) => $track === null)), self::LOOKUP_CONCURRENCY) as $keys) {
+            try {
+                $responses = Http::pool(function (Pool $pool) use ($keys, $queries, $context): void {
+                    foreach ($keys as $key) {
+                        $this->configure($pool->as((string) $key))
+                            ->withHeaders(['Origin' => 'https://www.youtube.com'])
+                            ->asJson()
+                            ->post($this->innertubeEndpoint.'/search?prettyPrint=false', [
+                                'query' => $queries[$key],
+                                'context' => $context,
+                            ]);
+                    }
+                });
+
+                foreach ($keys as $key) {
+                    $response = $responses[$key] ?? null;
+
+                    if (! $response instanceof Response || $response->failed() || ! is_array($data = $response->json())) {
+                        continue;
+                    }
+
+                    $found[$key] = collect($this->extractVideoRenderers($data))
+                        ->map(fn (array $renderer) => $this->mapInnertubeSearchItem($renderer))
+                        ->first(fn (?array $track) => $track !== null && $this->matchesLookupQuery($queries[$key], $track));
+                }
+            } catch (ConnectionException $e) {
+                Log::warning("Búsqueda Innertube [lookup] no disponible: {$e->getMessage()}");
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * Evita asignar el primer resultado popular cuando no corresponde a la canción consultada.
+     *
+     * @param  array{video_id: string, title: string, artist: string, thumbnail_url: string, duration: int}  $track
+     */
+    private function matchesLookupQuery(string $query, array $track): bool
+    {
+        $tokens = fn (string $text): array => collect(preg_split('/[^\pL\pN]+/u', Str::lower(Str::ascii($text)), -1, PREG_SPLIT_NO_EMPTY) ?: [])
+            ->filter(fn (string $token) => Str::length($token) > 1)
+            ->unique()
+            ->values()
+            ->all();
+
+        $queryTokens = $tokens($query);
+        $trackTokens = $tokens($track['title'].' '.$track['artist']);
+
+        if ($queryTokens === []) {
+            return false;
+        }
+
+        $overlap = count(array_intersect($queryTokens, $trackTokens));
+
+        return $overlap >= min(2, count($queryTokens));
     }
 
     /**

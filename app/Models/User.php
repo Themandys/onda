@@ -6,6 +6,7 @@ namespace App\Models;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -274,6 +275,30 @@ class User extends Authenticatable
             str_starts_with($avatar, 'https://') => $avatar,
             default => null,
         };
+    }
+
+    /**
+     * Normaliza el correo de todas las escrituras del modelo.
+     */
+    protected function email(): Attribute
+    {
+        return Attribute::make(
+            set: static fn (string $value): string => mb_strtolower(trim($value)),
+        );
+    }
+
+    /**
+     * Busca un correo sin distinguir mayúsculas ni espacios exteriores.
+     */
+    public static function emailIsTaken(string $email, ?int $exceptId = null): bool
+    {
+        $query = static::query()->whereRaw('LOWER(TRIM(email)) = ?', [mb_strtolower(trim($email))]);
+
+        if ($exceptId !== null) {
+            $query->where('id', '<>', $exceptId);
+        }
+
+        return $query->exists();
     }
 
     /**

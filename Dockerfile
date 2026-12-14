@@ -68,7 +68,8 @@ if [ ! -f .env ]; then\n\
     cp .env.example .env\n\
     php artisan key:generate --force\n\
 fi\n\
-case "${DB_URL:-}" in\n\
+if [ -z "$DB_URL" ] && [ -n "$DATABASE_URL" ]; then export DB_URL="$DATABASE_URL"; fi\n\
+case "$DB_URL" in\n\
     postgres*) export DB_CONNECTION=pgsql ;;\n\
 esac\n\
 mkdir -p database storage/app/public/avatars storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs\n\

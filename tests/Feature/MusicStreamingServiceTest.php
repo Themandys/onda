@@ -419,4 +419,36 @@ class MusicStreamingServiceTest extends TestCase
 
         $this->assertSame(['lucky' => null], app(MusicStreamingService::class)->lookupMany(['lucky' => 'get lucky']));
     }
+
+    public function test_lookup_many_uses_innertube_when_piped_does_not_find_a_song(): void
+    {
+        config(['music.innertube.enabled' => true]);
+        Http::fake([
+            self::A.'/search*' => Http::response(['items' => [[
+                'url' => '/watch?v=8XXOrvlHgFU',
+                'type' => 'stream',
+                'title' => 'Zombie',
+                'uploaderName' => 'The Cranberries',
+                'duration' => 306,
+            ]]]),
+            self::B.'/search*' => Http::response(['items' => []]),
+            'www.youtube.com/youtubei/v1/search*' => Http::response([
+                'videoRenderer' => [
+                    'videoId' => '4D7u5KF7SP8',
+                    'title' => ['runs' => [['text' => 'Get Lucky']]],
+                    'ownerText' => ['runs' => [['text' => 'Daft Punk - Topic']]],
+                    'lengthText' => ['simpleText' => '6:10'],
+                    'thumbnail' => ['thumbnails' => [['url' => 'https://i.ytimg.com/vi/4D7u5KF7SP8/hqdefault.jpg']]],
+                ],
+            ]),
+        ]);
+
+        $found = app(MusicStreamingService::class)->lookupMany(['lucky' => 'get lucky daft punk']);
+
+        $this->assertSame('4D7u5KF7SP8', $found['lucky']['video_id']);
+        $this->assertSame('Get Lucky', $found['lucky']['title']);
+        $this->assertSame('Daft Punk', $found['lucky']['artist']);
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), 'youtubei/v1/search')
+            && $request['query'] === 'get lucky daft punk');
+    }
 }

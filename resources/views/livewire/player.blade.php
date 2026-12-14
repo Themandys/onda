@@ -4,8 +4,8 @@
     · wire:ignore  → Livewire no vuelve a pintar este bloque: el DOM es del JavaScript.
     · data-status  → idle | loading | playing | paused (lo usa Tailwind para cambiar iconos).
     · --glow-1/2   → colores de la luz ambiental, calculados a partir de la portada.
-    · Dos <audio>  → dos "platos": uno suena y en el otro se prepara la canción siguiente,
-                     para que el salto sea inmediato y el modo DJ pueda mezclarlas.
+    · data-video   → true mientras suena por el reproductor oficial de YouTube (su video es visible).
+    · <audio>      → solo para las canciones guardadas en el dispositivo; el resto suena en YouTube.
 --}}
 <div wire:ignore data-player data-status="idle" data-muted="false" class="group/player">
     {{-- Luz ambiental de toda la página (detrás del contenido) --}}
@@ -259,7 +259,7 @@
                                 data-el="dj"
                                 data-active="false"
                                 type="button"
-                                title="Modo DJ: mezcla una canción con la siguiente y mantiene la fila con música parecida"
+                                title="Modo DJ: mantiene la fila con música parecida a la que suena"
                                 aria-label="Modo DJ"
                                 aria-pressed="false"
                                 class="queue-toggle-btn tracking-wide"
@@ -323,7 +323,6 @@
     </div>
 
     <audio data-el="audio" preload="auto"></audio>
-    <audio data-el="audio-b" preload="auto"></audio>
 
     {{-- Aquí el JS inyecta el estilo de la fila que está sonando --}}
     <style data-el="highlight"></style>
@@ -333,39 +332,30 @@
 <script>
     /*
     |--------------------------------------------------------------------------
-    | Reproductor — JavaScript sin dependencias sobre la API de <audio>
+    | Reproductor — JavaScript sin dependencias
     |--------------------------------------------------------------------------
     | Livewire ejecuta este bloque una sola vez. Como el layout marca el
     | componente como persistente, el estado sobrevive a la navegación SPA.
     |
-    | El backend solo interviene para resolver URLs:
-    |     await $wire.resolveStream(videoId, fresh)  →  { ok, stream: { sources, expires_at }, is_favorite }
-    |
-    | Hay dos elementos <audio> ("platos"). Uno suena; en el otro se deja
-    | cargada la canción siguiente, así el salto es inmediato y el modo DJ
-    | puede fundir el final de una con el principio de la otra.
+    | La música suena en el reproductor oficial de YouTube (IFrame Player API):
+    | Onda no extrae ni sirve el audio. Solo las canciones guardadas en el
+    | dispositivo suenan en el <audio> local. Los dos se manejan igual: el
+    | reproductor de YouTube se envuelve con la misma interfaz que <audio>.
     */
 
-    const MAX_RETRIES = 2;        // URLs nuevas que se piden por canción antes de saltarla
-    const MAX_SKIPPED = 5;        // canciones seguidas sin stream antes de detenerse
-    const STALL_TIMEOUT = 12000;  // ms atascado en "cargando" antes de pedir otra URL
-    const EXPIRY_MARGIN = 30000;  // ms antes de la caducidad en que un enlace se da por muerto
+    const MAX_RETRIES = 2;        // veces que se reintenta una canción antes de saltarla
+    const MAX_SKIPPED = 5;        // canciones seguidas sin poder sonar antes de detenerse
+    const STALL_TIMEOUT = 12000;  // ms atascado en "cargando" antes de reintentar
+    const START_TIMEOUT = 8000;   // ms para que YouTube empiece a sonar antes de pedir un toque en el video
     const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]; // velocidades de reproducción disponibles
-    const SKIP_DEBOUNCE = 180;    // ms: de varios saltos más seguidos que esto solo se resuelve el último
-    const PRELOAD_AFTER = 4;      // s sonando antes de dejar preparada la canción siguiente
-    const HOVER_INTENT = 220;     // ms con el puntero sobre una canción antes de resolver su enlace
-    const WARM_INTERVAL = 400;    // ms mínimos entre dos resoluciones anticipadas
-    const CROSSFADE = 7;          // s de mezcla entre dos canciones en modo DJ
+    const SKIP_DEBOUNCE = 180;    // ms: de varios saltos más seguidos que esto solo se carga el último
     const DJ_REFILL_AT = 2;       // con menos canciones que estas por delante, el modo DJ pide más
-    const STREAM_CACHE = 60;      // enlaces resueltos que se recuerdan como máximo
     const ARTIST_URL = @js(route('artist', absolute: false));
 
     const root = $wire.$el;
     const $ = (name) => root.querySelector(`[data-el="${name}"]`);
-    const decks = [$('audio'), $('audio-b')];
-    const gains = new Map(decks.map((deck) => [deck, 1])); // ganancia de mezcla de cada plato
-    let audio = decks[0];         // plato activo: el que suena y el que sigue la interfaz
-    const idleDeck = () => decks.find((deck) => deck !== audio);
+    const local = $('audio');     // canciones guardadas en el dispositivo
+    let audio = local;            // reproductor activo: `local` o `youtube`
 
     const ui = Object.fromEntries(
         [
@@ -386,30 +376,25 @@
     const state = {
         queue: [],            // canciones [{ video_id, title, artist, thumbnail_url, duration }]
         index: -1,
-        stream: null,         // última respuesta del backend para la canción actual
-        source: null,         // fuente activa dentro de stream.sources
-        failedUrls: new Set(),
         token: 0,             // invalida cargas viejas cuando se salta rápido
         lastLoadAt: 0,        // cuándo empezó la última carga (para detectar saltos seguidos)
         wantsToPlay: false,   // intención del usuario (independiente de si ya suena)
-        resolving: false,     // esperando la URL del backend
+        resolving: false,     // preparando la canción (reproductor de YouTube o archivo guardado)
         buffering: false,
         seeking: false,
-        position: 0,          // último segundo reproducido: desde ahí se reanuda al renovar la URL
+        position: 0,          // último segundo reproducido: desde ahí se reanuda al reintentar
         resumeAt: 0,
         retries: 0,
         failures: 0,
-        volume: 0.8,          // volumen elegido (el de cada plato es este por su ganancia de mezcla)
+        volume: 0.8,
         muted: false,
         rate: 1,              // velocidad de reproducción elegida
         shuffle: false,       // modo aleatorio
         bag: [],              // aleatorio: canciones que faltan por sonar en esta vuelta, ya barajadas
         played: [],           // canciones por las que se ha pasado, para que "anterior" vuelva por ellas
-        dj: false,            // modo DJ: mezcla entre canciones y fila que no se acaba
+        dj: false,            // modo DJ: fila que no se acaba
         refilledFor: null,    // canción con la que el modo DJ ya pidió más música
         refilling: false,
-        prepared: null,       // canción siguiente lista en el otro plato { track, deck, source, result }
-        fade: null,           // mezcla en curso { outgoing, incoming, timer }
         recordPending: false, // la canción actual aún no se ha anotado en el historial
         glow: null,
         stallTimer: null,
@@ -484,50 +469,278 @@
         return copy;
     }
 
-    /* ---------- Enlaces de stream (con memoria y resolución anticipada) ---------- */
+    /* ---------- Reproductor oficial de YouTube (IFrame Player API) ---------- */
 
-    // video_id → { result } ya resuelto o { promise } en camino. Pedir dos veces
-    // la misma canción no hace dos viajes al servidor.
-    const streams = new Map();
-    let lastWarmAt = 0;
+    // Envuelve el reproductor de YouTube con la parte de la interfaz de <audio>
+    // que usa este archivo (play, pause, currentTime, duration, eventos…), para
+    // que el resto del código no distinga entre una canción guardada y una de YouTube.
+    //
+    // El iframe vive fuera de <body>: al navegar, Livewire sustituye el body
+    // entero y un iframe que se mueve por el DOM se recarga (la canción volvería
+    // a empezar). La ventana flotante conserva su posición y tamaño al navegar.
+    const youtube = (() => {
+        const events = new EventTarget();
+        const emit = (type) => events.dispatchEvent(new Event(type));
+        const host = document.createElement('div');
+        let player = null;   // instancia de YT.Player
+        let ready = null;    // promesa: API cargada y reproductor creado
+        let ticker = null;   // YouTube no avisa del avance: se consulta cada poco
+        let opening = false; // entre pedir un video y su primera respuesta
+        let volume = 1;
+        let muted = false;
+        let rate = 1;
+        const sizes = [220, 300, 380, 460];
+        let savedWindow = {};
+        try { savedWindow = JSON.parse(localStorage.getItem('onda-youtube-window') || '{}'); } catch {}
+        let compact = Boolean(savedWindow.compact);
+        let width = sizes.includes(savedWindow.width) ? savedWindow.width : 300;
 
-    function resolveStream(videoId, fresh = false) {
-        const known = streams.get(videoId);
+        host.className = 'video-host';
+        host.dataset.show = 'false';
+        host.dataset.compact = String(compact);
+        const bar = document.createElement('div');
+        bar.className = 'video-host-bar';
+        bar.innerHTML = `<span class="video-host-label">YouTube</span><div class="video-host-actions"><button type="button" data-video-action="smaller" aria-label="Hacer video más chico">−</button><button type="button" data-video-action="larger" aria-label="Hacer video más grande">+</button><button type="button" data-video-action="compact" aria-label="Minimizar o restaurar video">▁</button></div>`;
+        const frame = document.createElement('div');
+        frame.className = 'video-host-frame';
+        host.append(bar, frame);
+        document.documentElement.append(host);
 
-        if (!fresh && known?.promise) return known.promise;
-        if (!fresh && known?.result && known.result.stream.expires_at * 1000 - Date.now() > EXPIRY_MARGIN) {
-            return Promise.resolve(known.result);
+        function place() {
+            const w = Math.min(compact ? 220 : width, Math.max(200, innerWidth - 16));
+            const h = w * 9 / 16 + 34;
+            const maxLeft = Math.max(8, innerWidth - w - 8);
+            const maxTop = Math.max(8, innerHeight - h - 8);
+            const left = Number.isFinite(savedWindow.left) ? Math.min(maxLeft, Math.max(8, savedWindow.left)) : maxLeft;
+            const top = Number.isFinite(savedWindow.top) ? Math.min(maxTop, Math.max(8, savedWindow.top)) : 16;
+            Object.assign(host.style, { left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${h}px` });
         }
+        function saveWindow() {
+            try { localStorage.setItem('onda-youtube-window', JSON.stringify({ left: parseFloat(host.style.left), top: parseFloat(host.style.top), width, compact })); } catch {}
+            savedWindow = { left: parseFloat(host.style.left), top: parseFloat(host.style.top), width, compact };
+        }
+        place();
+        host.addEventListener('click', (event) => {
+            const action = event.target.closest('[data-video-action]')?.dataset.videoAction;
+            if (!action) return;
+            if (action === 'compact') compact = !compact;
+            if (action === 'smaller') { compact = false; width = sizes[Math.max(0, sizes.indexOf(width) - 1)]; }
+            if (action === 'larger') { compact = false; width = sizes[Math.min(sizes.length - 1, sizes.indexOf(width) + 1)]; }
+            host.dataset.compact = String(compact);
+            place(); saveWindow();
+        });
+        let drag = null;
+        bar.addEventListener('pointerdown', (event) => {
+            if (event.target.closest('button')) return;
+            const rect = host.getBoundingClientRect();
+            drag = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+            bar.setPointerCapture(event.pointerId);
+        });
+        bar.addEventListener('pointermove', (event) => {
+            if (!drag) return;
+            Object.assign(host.style, { left: `${Math.max(0, Math.min(innerWidth - host.offsetWidth, event.clientX - drag.x))}px`, top: `${Math.max(0, Math.min(innerHeight - host.offsetHeight, event.clientY - drag.y))}px` });
+        });
+        bar.addEventListener('pointerup', () => { if (drag) saveWindow(); drag = null; });
 
-        const promise = $wire
-            .resolveStream(videoId, fresh)
-            .catch(() => null)
-            .then((result) => {
-                if (streams.get(videoId)?.promise === promise) {
-                    result?.ok ? streams.set(videoId, { result }) : streams.delete(videoId);
-                }
-                return result;
+        const call = (method, ...args) => {
+            try {
+                return player?.[method]?.(...args);
+            } catch {
+                return undefined; // el reproductor aún no está listo
+            }
+        };
+
+        function loadApi() {
+            if (window.YT?.Player) return Promise.resolve();
+
+            return new Promise((resolve, reject) => {
+                const previous = window.onYouTubeIframeAPIReady;
+                window.onYouTubeIframeAPIReady = () => {
+                    previous?.();
+                    resolve();
+                };
+
+                const script = document.createElement('script');
+                script.src = 'https://www.youtube.com/iframe_api';
+                script.async = true;
+                script.onerror = () => reject(new Error('youtube-api'));
+                document.head.append(script);
+                setTimeout(() => reject(new Error('youtube-api')), 15000);
             });
-
-        streams.delete(videoId); // lo reinserta al final: el Map conserva el orden de uso
-        streams.set(videoId, { promise });
-        for (const key of streams.keys()) {
-            if (streams.size <= STREAM_CACHE) break;
-            streams.delete(key);
         }
 
-        return promise;
+        function prepare() {
+            ready ??= loadApi()
+                .then(
+                    () =>
+                        new Promise((resolve) => {
+                            const mount = document.createElement('div');
+                            frame.replaceChildren(mount);
+
+                            player = new window.YT.Player(mount, {
+                                width: '100%',
+                                height: '100%',
+                                playerVars: { playsinline: 1, rel: 0, origin: window.location.origin },
+                                events: {
+                                    onReady: () => resolve(),
+                                    onStateChange: ({ data }) => onState(data),
+                                    onError: ({ data }) => {
+                                        deck.error = { code: data };
+                                        emit('error');
+                                    },
+                                },
+                            });
+                        }),
+                )
+                .catch((error) => {
+                    ready = null; // la próxima canción lo intenta de nuevo
+                    throw error;
+                });
+
+            return ready;
+        }
+
+        function markLoaded() {
+            const duration = call('getDuration');
+            if (duration > 0) deck.duration = duration;
+
+            if (deck.readyState === 0) {
+                deck.readyState = 4;
+                emit('loadedmetadata');
+            }
+        }
+
+        function onState(code) {
+            const { PLAYING, PAUSED, ENDED, BUFFERING, CUED } = window.YT.PlayerState;
+
+            clearInterval(ticker);
+
+            if (code === BUFFERING) {
+                opening = false;
+                emit('waiting');
+            } else if (code === PLAYING) {
+                opening = false;
+                deck.paused = false;
+                deck.ended = false;
+                deck.error = null;
+                markLoaded();
+                call('setPlaybackRate', rate);
+                emit('canplay');
+                emit('playing');
+                ticker = setInterval(() => emit('timeupdate'), 250);
+            } else if (code === PAUSED) {
+                deck.paused = true;
+                if (!opening) emit('pause');
+            } else if (code === ENDED) {
+                deck.paused = true;
+                deck.ended = true;
+                emit('ended');
+            } else if (code === CUED) {
+                markLoaded();
+                emit('canplay');
+            }
+        }
+
+        const deck = {
+            paused: true,
+            ended: false,
+            error: null,       // { code } de onError de YouTube
+            duration: NaN,
+            readyState: 0,     // 0 = nada cargado · 4 = listo, como en <audio>
+            addEventListener: (type, handler) => events.addEventListener(type, handler),
+
+            get currentTime() {
+                return call('getCurrentTime') ?? 0;
+            },
+            set currentTime(seconds) {
+                call('seekTo', seconds, true);
+            },
+            get playbackRate() {
+                return rate;
+            },
+            set playbackRate(value) {
+                rate = value;
+                call('setPlaybackRate', value);
+            },
+            set volume(level) {
+                volume = level;
+                call('setVolume', Math.round(level * 100));
+            },
+            set muted(value) {
+                muted = value;
+                call(value ? 'mute' : 'unMute');
+            },
+
+            play() {
+                call('playVideo');
+                return Promise.resolve();
+            },
+            pause() {
+                call('pauseVideo');
+            },
+
+            prepare,
+
+            // Carga un video (ya con `prepare()` resuelto) y lo deja sonando o en pausa.
+            open(videoId, startAt = 0, autoplay = true) {
+                opening = true;
+                clearInterval(ticker);
+                Object.assign(deck, { paused: true, ended: false, error: null, duration: NaN, readyState: 0 });
+
+                call(autoplay ? 'loadVideoById' : 'cueVideoById', { videoId, startSeconds: Math.floor(startAt) || 0 });
+                call('setVolume', Math.round(volume * 100));
+                call(muted ? 'mute' : 'unMute');
+            },
+
+            // ¿YouTube tiene el video cargado pero no lo deja arrancar solo? (política de autoplay)
+            blocked() {
+                const code = call('getPlayerState');
+                return code === -1 || code === 5;
+            },
+
+            show() {
+                host.dataset.show = 'true';
+                deck.place();
+            },
+
+            release() {
+                clearInterval(ticker);
+                call('stopVideo');
+                deck.paused = true;
+                deck.readyState = 0;
+                host.dataset.show = 'false';
+            },
+
+            place,
+        };
+
+        return deck;
+    })();
+
+    function release(deck) {
+        if (deck === youtube) return youtube.release();
+
+        deck.pause();
+        deck.removeAttribute('src');
+        deck.load();
     }
 
-    // Resuelve el enlace de una canción antes de que se pulse (al acercar el
-    // puntero o al empezar el clic): cuando se pulsa de verdad, ya está.
-    function warm(track) {
-        const id = track?.video_id;
-        if (!id || streams.has(id) || offlineIds.has(id) || isCurrent(track)) return;
-        if (performance.now() - lastWarmAt < WARM_INTERVAL) return;
+    // Cambia el reproductor activo y apaga el que se deja.
+    function useDeck(deck) {
+        if (audio !== deck) {
+            release(audio);
+            audio = deck;
+        }
 
-        lastWarmAt = performance.now();
-        resolveStream(id);
+        root.dataset.video = String(deck === youtube);
+        if (deck === youtube) youtube.show();
+    }
+
+    function loadFavorite(track) {
+        $wire
+            .isFavorite(track.video_id)
+            .then((favorite) => isCurrent(track) && setFavorite(favorite))
+            .catch(() => {}); // sin conexión: el corazón se queda apagado
     }
 
     /* ---------- Almacenamiento Sin Internet (IndexedDB en la app) ---------- */
@@ -694,61 +907,90 @@
         }
 
         if (activeOfflineDownloads.has(track.video_id)) {
-            toast(`Ya se está guardando «${track.title}»…`);
+            toast('Ya se está guardando «' + track.title + '»…');
             return;
         }
 
         activeOfflineDownloads.add(track.video_id);
-        toast(`Guardando «${track.title}» para escuchar sin internet…`);
+
+        // Se solicita dentro del clic del usuario para reducir el riesgo de que
+        // el navegador elimine las canciones por falta de espacio.
+        let persistencePromise = Promise.resolve(false);
+        try {
+            if (typeof navigator.storage?.persist === 'function') {
+                persistencePromise = navigator.storage.persist().catch(() => false);
+            }
+        } catch {}
+
+        toast('Preparando «' + track.title + '» para escuchar sin internet…');
 
         try {
+            const persistentStorage = await persistencePromise;
             const result = await $wire.resolveStream(track.video_id, false);
             if (!result?.ok || !result.stream?.sources?.length) {
-                throw new Error('No se pudo resolver el audio');
+                throw new Error('No se pudo resolver el audio.');
             }
 
             const source = pickSource(result.stream.sources) || result.stream.sources[0];
             const streamUrl = source.url;
             const mimeType = source.mime_type || 'audio/webm';
 
-            // Descarga por bloques de 2 MB desde el proxy local /stream/{videoId}/0
+            // Descarga por bloques de 2 MB desde el proxy local /stream/{videoId}/0.
             const chunks = [];
             const chunkSize = 2 * 1024 * 1024;
             let start = 0;
             let totalSize = 0;
-            const maxBytes = 40 * 1024 * 1024; // límite de seguridad de 40 MB por canción
+            let reachedEnd = false;
+            const maxBytes = 50 * 1024 * 1024;
 
             while (start < maxBytes) {
-                const end = start + chunkSize - 1;
+                const end = Math.min(start + chunkSize - 1, maxBytes - 1);
+                const requestedBytes = end - start + 1;
                 const response = await fetch(streamUrl, {
-                    headers: { Range: `bytes=${start}-${end}` },
+                    headers: { Range: 'bytes=' + start + '-' + end },
                     credentials: 'same-origin',
                 });
 
+                if (response.status === 416 && chunks.length > 0) {
+                    reachedEnd = true;
+                    break;
+                }
                 if (!response.ok && response.status !== 206) {
-                    throw new Error(`HTTP ${response.status}`);
+                    throw new Error('HTTP ' + response.status);
                 }
 
                 const buffer = await response.arrayBuffer();
-                if (buffer.byteLength === 0) break;
+                if (buffer.byteLength === 0) {
+                    reachedEnd = response.status === 200 || chunks.length > 0;
+                    break;
+                }
+                if (buffer.byteLength > maxBytes - start) {
+                    throw new Error('La canción supera el límite de 50 MB.');
+                }
+
+                const contentRange = response.headers.get('Content-Range');
+                if (response.status === 206) {
+                    const match = contentRange?.match(/^bytes (\d+)-(\d+)\/(\d+|\*)$/i);
+                    if (!match || Number(match[1]) !== start) {
+                        throw new Error('El servidor no confirmó la descarga completa.');
+                    }
+                    if (match[3] !== '*') totalSize = Number(match[3]);
+                }
 
                 chunks.push(buffer);
                 start += buffer.byteLength;
 
-                const contentRange = response.headers.get('Content-Range');
-                if (contentRange) {
-                    const match = contentRange.match(/\/(\d+)$/);
-                    if (match) totalSize = parseInt(match[1], 10);
-                }
-
-                // Si el servidor devolvió el archivo completo (200) o llegamos al final:
-                if (response.status === 200 || (totalSize > 0 && start >= totalSize) || buffer.byteLength < 64 * 1024) {
+                if (response.status === 200 || (totalSize > 0 && start >= totalSize) || buffer.byteLength < requestedBytes) {
+                    reachedEnd = true;
                     break;
                 }
             }
 
             if (!chunks.length) {
-                throw new Error('Audio vacío');
+                throw new Error('El audio llegó vacío.');
+            }
+            if (!reachedEnd) {
+                throw new Error('La descarga superó 50 MB o no se pudo confirmar completa.');
             }
 
             const blob = new Blob(chunks, { type: mimeType });
@@ -770,8 +1012,18 @@
             await new Promise((resolve, reject) => {
                 const tx = db.transaction(OFFLINE_STORE, 'readwrite');
                 tx.objectStore(OFFLINE_STORE).put(record);
-                tx.oncomplete = () => resolve(true);
-                tx.onerror = () => reject(tx.error);
+                tx.oncomplete = () => {
+                    db.close();
+                    resolve(true);
+                };
+                tx.onerror = () => {
+                    db.close();
+                    reject(tx.error);
+                };
+                tx.onabort = () => {
+                    db.close();
+                    reject(tx.error || new Error('No se pudo guardar en el navegador.'));
+                };
             });
 
             offlineIds.add(track.video_id);
@@ -795,9 +1047,15 @@
             }
 
             const mb = (blob.size / (1024 * 1024)).toFixed(1);
-            toast(`«${track.title}» guardada sin internet en la app (${mb} MB)`);
-        } catch {
-            toast(`No se pudo guardar «${track.title}» sin internet. Inténtalo de nuevo.`);
+            const storageNote = persistentStorage
+                ? ''
+                : ' El navegador podría borrar datos si necesita espacio.';
+            toast('«' + track.title + '» guardada sin internet en este dispositivo (' + mb + ' MB).' + storageNote);
+        } catch (error) {
+            const reason = error?.name === 'QuotaExceededError'
+                ? 'No hay suficiente espacio en el dispositivo.'
+                : error?.message || 'Inténtalo de nuevo.';
+            toast('No se pudo guardar «' + track.title + '» sin internet. ' + reason);
         } finally {
             activeOfflineDownloads.delete(track.video_id);
         }
@@ -878,16 +1136,13 @@
     function clearQueue() {
         state.token++;
         clearTimeout(state.stallTimer);
-        stopFade();
-        cancelPrepared();
-        decks.forEach(releaseDeck);
+        useDeck(local);
+        release(local);
         state.queue = [];
         state.index = -1;
         state.bag = [];
         state.played = [];
         state.refilledFor = null;
-        state.stream = null;
-        state.source = null;
         state.wantsToPlay = false;
         state.resolving = false;
         state.buffering = false;
@@ -925,11 +1180,10 @@
         state.rate = RATES.includes(rate) ? rate : 1;
 
         // defaultPlaybackRate es la que el navegador aplica al cargar la canción siguiente.
-        for (const deck of decks) {
-            deck.defaultPlaybackRate = state.rate;
-            deck.playbackRate = state.rate;
-            deck.preservesPitch = true;
-        }
+        local.defaultPlaybackRate = state.rate;
+        local.playbackRate = state.rate;
+        local.preservesPitch = true;
+        youtube.playbackRate = state.rate;
         store('rate', state.rate);
 
         speedLabels.forEach((label) => (label.textContent = `${state.rate}×`));
@@ -954,17 +1208,11 @@
         }
     }
 
-    // El volumen real de cada plato es el elegido por su ganancia de mezcla (1 salvo durante un fundido).
     function applyVolume() {
-        for (const deck of decks) {
-            deck.volume = Math.min(1, Math.max(0, state.volume * gains.get(deck)));
+        for (const deck of [local, youtube]) {
+            deck.volume = state.volume;
             deck.muted = state.muted;
         }
-    }
-
-    function setGain(deck, gain) {
-        gains.set(deck, gain);
-        deck.volume = Math.min(1, Math.max(0, state.volume * gain));
     }
 
     function setShuffle(on, { silent = false } = {}) {
@@ -976,7 +1224,6 @@
         ui.shuffle.setAttribute('aria-pressed', String(state.shuffle));
         ui.shuffle.title = state.shuffle ? 'Aleatorio activado' : 'Aleatorio';
 
-        cancelPrepared(); // la canción siguiente ya no es la misma
         if (!silent) toast(state.shuffle ? 'Aleatorio activado' : 'Aleatorio desactivado');
     }
 
@@ -991,7 +1238,7 @@
         if (state.dj) refillDj();
         if (!silent) {
             toast(state.dj
-                ? 'Modo DJ activado: mezcla las canciones y mantiene la fila con música parecida'
+                ? 'Modo DJ activado: mantiene la fila con música parecida'
                 : 'Modo DJ desactivado');
         }
     }
@@ -1120,6 +1367,7 @@
 
     // viaHistory: no anota la canción que se deja en el historial de "anterior"
     // (se usa al volver atrás y al empezar una lista nueva).
+    // fresh: reintento de la misma canción, que sigue por donde iba.
     async function load(index, { resumeAt = 0, fresh = false, viaHistory = false } = {}) {
         const track = state.queue[index];
         if (!track) return;
@@ -1127,7 +1375,6 @@
         const token = ++state.token;
         const leaving = current();
         clearTimeout(state.stallTimer);
-        stopFade();
 
         if (!fresh) {
             if (leaving && leaving !== track && !viaHistory) rememberPlayed(leaving);
@@ -1137,25 +1384,19 @@
         state.index = index;
         state.buffering = false;
         state.resumeAt = resumeAt;
-
-        // La canción ya estaba preparada en el otro plato: empieza a sonar al instante.
-        if (!fresh && state.prepared?.track === track && state.prepared.deck) {
-            return adoptPrepared(track);
-        }
-
         state.resolving = true;
 
         if (!fresh) {
-            cancelPrepared();
             state.retries = 0;
             state.position = 0;
             state.recordPending = true;
             audio.pause();
             showTrack(track);
+            loadFavorite(track);
         }
         refreshStatus();
 
-        // Si se pulsa "siguiente" varias veces seguidas solo se resuelve la última;
+        // Si se pulsa "siguiente" varias veces seguidas solo se carga la última;
         // un clic suelto no espera nada.
         const rapid = performance.now() - state.lastLoadAt < SKIP_DEBOUNCE;
         state.lastLoadAt = performance.now();
@@ -1164,71 +1405,63 @@
             if (token !== state.token) return;
         }
 
-        // 1. Primero comprobamos si la canción está guardada SIN INTERNET en IndexedDB.
-        if (!fresh && offlineIds.has(track.video_id)) {
+        // 1. Guardada en el dispositivo: suena desde IndexedDB, también sin internet.
+        if (offlineIds.has(track.video_id)) {
             const offlineRecord = await getOfflineTrack(track.video_id);
             if (token !== state.token) return;
 
             if (offlineRecord?.blob) {
-                if (currentBlobUrl) {
-                    URL.revokeObjectURL(currentBlobUrl);
-                }
+                useDeck(local);
+                if (currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
                 currentBlobUrl = URL.createObjectURL(offlineRecord.blob);
-                const offlineSource = {
-                    url: currentBlobUrl,
-                    mime_type: offlineRecord.mime_type || 'audio/webm',
-                    codec: null,
-                    bitrate: 160000,
-                };
                 state.resolving = false;
-                state.stream = {
-                    sources: [offlineSource],
-                    duration: offlineRecord.duration || track.duration || 0,
-                    expires_at: Math.floor(Date.now() / 1000) + 86400,
-                };
-                state.source = offlineSource;
-                state.failedUrls = new Set();
-                audio.src = currentBlobUrl;
+                local.src = currentBlobUrl;
 
                 if (state.wantsToPlay) {
                     play();
+                    watchStall();
                 }
-                refreshStatus();
-                return;
+                return refreshStatus();
             }
         }
 
-        // 2. Si no, se pide el enlace (que puede estar ya resuelto por adelantado).
-        const result = await resolveStream(track.video_id, fresh);
+        // 2. Si no, suena en el reproductor oficial de YouTube.
+        useDeck(youtube);
+
+        try {
+            await youtube.prepare();
+        } catch {
+            if (token !== state.token) return;
+
+            useDeck(local);
+            state.resolving = false;
+            state.wantsToPlay = false;
+            refreshStatus();
+            return toast(
+                navigator.onLine === false
+                    ? 'Sin conexión: solo pueden sonar las canciones guardadas.'
+                    : 'No se pudo cargar el reproductor de YouTube. Inténtalo de nuevo.',
+            );
+        }
         if (token !== state.token) return;
 
-        const failedUrls = new Set();
-        const source = result?.ok ? pickSource(result.stream.sources, failedUrls) : null;
         state.resolving = false;
+        state.resumeAt = 0; // YouTube empieza directamente en ese segundo
+        youtube.open(track.video_id, resumeAt, state.wantsToPlay);
 
-        if (!source) return giveUp();
-
-        state.stream = result.stream;
-        state.source = source;
-        state.failedUrls = failedUrls;
-        setFavorite(result.is_favorite);
-        audio.src = source.url;
-
-        if (state.wantsToPlay) {
-            play();
-            watchStall();
-        }
+        if (state.wantsToPlay) watchStall(START_TIMEOUT);
         refreshStatus();
     }
 
-    // Primera fuente (vienen ordenadas de mejor a peor) que este navegador sabe decodificar.
+    // Primera fuente (vienen ordenadas de mejor a peor) que este navegador sabe
+    // decodificar. Solo se usa al guardar una canción en el dispositivo.
     function pickSource(sources = [], exclude = new Set()) {
         const candidates = sources.filter((source) => !exclude.has(source.url));
         const mime = (source) => (source.codec ? `${source.mime_type}; codecs="${source.codec}"` : source.mime_type);
 
         return (
-            candidates.find((source) => audio.canPlayType(mime(source)) === 'probably') ??
-            candidates.find((source) => audio.canPlayType(mime(source)) !== '') ??
+            candidates.find((source) => local.canPlayType(mime(source)) === 'probably') ??
+            candidates.find((source) => local.canPlayType(mime(source)) !== '') ??
             candidates[0] ??
             null
         );
@@ -1250,16 +1483,14 @@
 
         if (state.wantsToPlay) {
             state.wantsToPlay = false;
-            stopFade();
             audio.pause();
             return refreshStatus();
         }
 
         state.wantsToPlay = true;
 
-        // Tras una pausa larga el enlace puede haber caducado: se renueva antes de seguir.
-        const expired = state.stream && state.stream.expires_at * 1000 - Date.now() < EXPIRY_MARGIN;
-        if (!state.stream || expired || audio.error) {
+        // Sin nada cargado (o tras un error) se vuelve a cargar por donde iba.
+        if (audio.error || audio.readyState === 0) {
             return load(state.index, { resumeAt: state.position, fresh: true });
         }
 
@@ -1332,213 +1563,73 @@
         load((state.index - 1 + state.queue.length) % state.queue.length, { viaHistory: true });
     }
 
-    /* ---------- Canción siguiente preparada en el otro plato ---------- */
-
-    function releaseDeck(deck) {
-        deck.pause();
-        deck.removeAttribute('src');
-        deck.load();
-    }
-
-    function cancelPrepared() {
-        const prepared = state.prepared;
-        state.prepared = null;
-        if (prepared?.deck) releaseDeck(prepared.deck);
-    }
-
-    // Mientras suena una canción, deja la siguiente con el enlace resuelto y los
-    // primeros segundos descargados en el plato libre.
-    function ensurePrepared() {
-        if (state.fade || state.resolving) return;
-
-        const upcoming = state.queue[upcomingIndex()];
-        if (!upcoming || upcoming === current() || state.prepared?.track === upcoming) return;
-
-        prepareNext(upcoming);
-    }
-
-    async function prepareNext(track) {
-        cancelPrepared();
-
-        // Si no se puede preparar, la entrada se queda sin plato para no reintentarlo en bucle.
-        const ticket = (state.prepared = { track, deck: null, source: null, result: null });
-        if (offlineIds.has(track.video_id)) return; // las guardadas ya cargan al instante
-
-        const result = await resolveStream(track.video_id);
-        if (state.prepared !== ticket || state.fade) return;
-
-        const source = result?.ok ? pickSource(result.stream.sources) : null;
-        if (!source) return;
-
-        const deck = idleDeck();
-        Object.assign(ticket, { deck, source, result });
-        setGain(deck, 1);
-        deck.preload = 'auto';
-        deck.src = source.url;
-        deck.load();
-    }
-
-    // Lo que hay que anotar cuando el plato preparado pasa a ser el activo.
-    function takeOver(track, { result, source, deck }) {
-        audio = deck;
-        state.prepared = null;
-        state.index = state.queue.indexOf(track);
-        state.resolving = false;
-        state.buffering = false;
-        state.retries = 0;
-        state.position = 0;
-        state.resumeAt = 0;
-        state.recordPending = true;
-        state.stream = result.stream;
-        state.source = source;
-        state.failedUrls = new Set();
-
-        showTrack(track);
-        setFavorite(result.is_favorite);
-        if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) onMetadata();
-    }
-
-    // Cambio seco a la canción preparada (botón "siguiente" o final de canción sin modo DJ).
-    function adoptPrepared(track) {
-        const outgoing = audio;
-
-        takeOver(track, state.prepared);
-        releaseDeck(outgoing);
-        applyVolume();
-
-        if (state.wantsToPlay) {
-            play();
-            watchStall();
-        }
-        refreshStatus();
-    }
-
-    /* ---------- Modo DJ: mezcla entre canciones ---------- */
-
-    // Cuando a la canción le quedan unos segundos, la siguiente (ya preparada)
-    // empieza a sonar por debajo y las dos se cruzan.
-    function maybeCrossfade() {
-        if (!state.dj || state.fade || !state.wantsToPlay || audio.paused || state.seeking) return;
-
-        const prepared = state.prepared;
-        const remaining = (audio.duration - audio.currentTime) / (audio.playbackRate || 1);
-        const tooShort = !Number.isFinite(audio.duration) || audio.duration < CROSSFADE * 3;
-
-        if (tooShort || remaining > CROSSFADE || remaining < 0.5) return;
-        if (!prepared?.deck || prepared.deck.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
-        if (prepared.track !== state.queue[upcomingIndex()]) return;
-
-        crossfade(prepared, remaining);
-    }
-
-    function crossfade(prepared, seconds) {
-        const outgoing = audio;
-        const incoming = prepared.deck;
-        const leaving = current();
-
-        state.token++; // invalida cualquier carga que estuviera en curso
-        clearTimeout(state.stallTimer);
-        if (leaving) rememberPlayed(leaving);
-        state.bag = state.bag.filter((item) => item !== prepared.track);
-
-        setGain(incoming, 0);
-        takeOver(prepared.track, prepared); // desde aquí la interfaz sigue a la canción que entra
-
-        const startedAt = performance.now();
-        const duration = Math.max(1, seconds) * 1000;
-
-        // Curva de igual potencia: el volumen del conjunto no cae a mitad de la mezcla.
-        const step = () => {
-            const progress = Math.min(1, (performance.now() - startedAt) / duration);
-            setGain(incoming, Math.sin((progress * Math.PI) / 2));
-            setGain(outgoing, Math.cos((progress * Math.PI) / 2));
-            if (progress >= 1 || outgoing.ended) stopFade();
-        };
-
-        state.fade = { outgoing, incoming, timer: setInterval(step, 60) };
-        step();
-        play();
-        refreshStatus();
-    }
-
-    // Termina la mezcla en curso: la canción que salía se corta y la que entra queda a volumen normal.
-    function stopFade() {
-        const fade = state.fade;
-        if (!fade) return;
-
-        clearInterval(fade.timer);
-        state.fade = null;
-        releaseDeck(fade.outgoing);
-        setGain(fade.outgoing, 1);
-        setGain(fade.incoming, 1);
-    }
-
     /* ---------- Recuperación de errores ---------- */
 
-    // El stream falló o caducó: prueba otra fuente alternativa o pide otra URL y sigue donde estaba.
+    // La canción se atascó o falló: se reintenta por donde iba y, si sigue sin sonar, se salta.
     function recover() {
         if (!current()) return;
-
-        if (state.source?.url) {
-            state.failedUrls.add(state.source.url);
-        }
-
-        const fallback = pickSource(state.stream?.sources ?? [], state.failedUrls);
-        if (fallback) {
-            state.source = fallback;
-            state.resumeAt = state.position;
-            audio.src = fallback.url;
-            if (state.wantsToPlay) {
-                play();
-                watchStall();
-            }
-            return refreshStatus();
-        }
-
         if (state.retries >= MAX_RETRIES) return giveUp();
 
         state.retries++;
         load(state.index, { resumeAt: state.position, fresh: true });
     }
 
-    function giveUp() {
+    // Motivos por los que YouTube no deja sonar un video (códigos de su evento onError).
+    function youtubeFailure(code, title) {
+        if (code === 100) return `«${title}» ya no está disponible en YouTube.`;
+        if (code === 101 || code === 150) return `«${title}» no se puede reproducir fuera de YouTube.`;
+
+        return null; // fallo pasajero: merece un reintento
+    }
+
+    function giveUp(reason = null) {
         const track = current();
-        state.stream = null;
+        const why = reason ?? `No se pudo reproducir «${track.title}».`;
         state.failures++;
-        streams.delete(track.video_id);
 
         if (state.failures < Math.min(state.queue.length, MAX_SKIPPED)) {
-            toast(`«${track.title}» no está disponible ahora. Pasando a la siguiente…`);
+            toast(`${why} Pasando a la siguiente…`);
             return next();
         }
 
         state.wantsToPlay = false;
+        audio.pause();
         refreshStatus();
-        toast('No hay stream disponible ahora mismo. Vuelve a intentarlo en un momento.');
+        toast(state.queue.length > 1 ? `${why} La reproducción se ha detenido.` : why);
     }
 
-    function watchStall() {
+    function watchStall(timeout = STALL_TIMEOUT) {
         clearTimeout(state.stallTimer);
         state.stallTimer = setTimeout(() => {
-            const stuck = audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
-            if (state.wantsToPlay && !state.resolving && stuck) recover();
-        }, STALL_TIMEOUT);
+            if (!state.wantsToPlay || state.resolving) return;
+
+            // El navegador no deja que el video arranque solo: hace falta un toque en él.
+            if (audio === youtube && youtube.blocked()) {
+                state.wantsToPlay = false;
+                refreshStatus();
+                return toast('Pulsa reproducir en el video de YouTube para empezar.');
+            }
+
+            if (audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) recover();
+        }, timeout);
     }
 
-    /* ---------- Eventos de <audio> ---------- */
+    /* ---------- Eventos del reproductor activo ---------- */
 
-    // Los dos platos comparten manejadores, pero solo se atiende al activo: el
-    // otro está precargando la siguiente canción o apagándose en una mezcla.
+    // Los dos reproductores comparten manejadores, pero solo se atiende al activo.
     function onAudio(type, handler) {
-        for (const deck of decks) {
+        for (const deck of [local, youtube]) {
             deck.addEventListener(type, (event) => {
-                if (event.target === audio) handler(event);
+                if (deck === audio) handler(event);
             });
         }
     }
 
     onAudio('error', () => {
-        if (!state.resolving && audio.error) recover();
+        if (state.resolving || !audio.error) return;
+
+        const reason = audio === youtube ? youtubeFailure(audio.error.code, current()?.title ?? '') : null;
+        reason ? giveUp(reason) : recover();
     });
 
     onAudio('waiting', () => {
@@ -1555,6 +1646,7 @@
 
     onAudio('playing', () => {
         state.buffering = false;
+        state.wantsToPlay = true; // también si se pulsó reproducir en el propio video
         state.retries = 0;
         state.failures = 0;
         clearTimeout(state.stallTimer);
@@ -1581,7 +1673,6 @@
         // Pausa externa (auriculares, sistema…): respeta la intención de parar.
         if (!state.resolving && !audio.ended) {
             state.wantsToPlay = false;
-            stopFade();
         }
         refreshStatus();
     });
@@ -1606,9 +1697,6 @@
         if (state.resolving || state.resumeAt > 0 || audio.readyState === HTMLMediaElement.HAVE_NOTHING) return;
         state.position = audio.currentTime;
         if (!state.seeking) renderProgress(audio.currentTime);
-
-        if (audio.currentTime >= PRELOAD_AFTER) ensurePrepared();
-        maybeCrossfade();
     });
 
     /* ---------- Interfaz ---------- */
@@ -1977,9 +2065,10 @@
 
     ui.seek.addEventListener('change', () => {
         if (Number.isFinite(audio.duration)) {
-            stopFade();
-            audio.currentTime = seekTime();
-            state.position = audio.currentTime;
+            const target = seekTime();
+            audio.currentTime = target;
+            state.position = target;
+            renderProgress(target);
         }
         state.seeking = false;
     });
@@ -2093,30 +2182,6 @@
         playQueue(tracks, index);
     });
 
-    // Carga anticipada: al empezar el clic sobre una canción, o al dejar el
-    // puntero encima un momento, su enlace se resuelve antes de que se suelte.
-    let hoverTimer = null;
-
-    document.addEventListener(
-        'pointerdown',
-        (event) => {
-            if (event.target.closest?.('[data-play]')) warm(trackFrom(event.target));
-        },
-        { passive: true },
-    );
-
-    document.addEventListener(
-        'pointerover',
-        (event) => {
-            if (event.pointerType !== 'mouse') return;
-
-            clearTimeout(hoverTimer);
-            const target = event.target.closest?.('[data-play]');
-            if (target) hoverTimer = setTimeout(() => warm(trackFrom(target)), HOVER_INTENT);
-        },
-        { passive: true },
-    );
-
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') {
             if (ui['cover-modal']?.dataset.open === 'true') {
@@ -2160,9 +2225,7 @@
     // Eventos que emiten las páginas Livewire (Search / Library).
     Livewire.on('favorite-changed', (payload) => {
         const { videoId, favorite } = detail(payload);
-        const known = streams.get(videoId);
 
-        if (known?.result) known.result.is_favorite = Boolean(favorite);
         if (current()?.video_id === videoId) setFavorite(favorite);
     });
 
@@ -2187,7 +2250,11 @@
     document.addEventListener('livewire:navigated', () => {
         applyGlow();
         syncOfflineBadges();
+        youtube.place();
     });
+
+    window.addEventListener('resize', () => youtube.place());
+    window.addEventListener('orientationchange', () => youtube.place());
 
     // Al cambiar de tema, la luz de la canción se recalcula para el nuevo esquema (claro u oscuro).
     window.addEventListener('onda:theme-applied', () => {
@@ -2198,50 +2265,6 @@
     if (window.Livewire?.hook) {
         window.Livewire.hook('morph.updated', () => syncOfflineBadges());
     }
-
-    // Safari solo deja sonar sin un gesto del usuario a un <audio> que ya haya
-    // sonado con uno. En el primer toque se "estrena" el plato libre con un
-    // silencio, para que luego pueda entrar solo con la canción siguiente.
-    function silentClip() {
-        const samples = 2205; // 50 ms a 44,1 kHz
-        const view = new DataView(new ArrayBuffer(44 + samples * 2));
-        const text = (offset, value) => [...value].forEach((char, i) => view.setUint8(offset + i, char.charCodeAt(0)));
-
-        text(0, 'RIFF');
-        view.setUint32(4, 36 + samples * 2, true);
-        text(8, 'WAVEfmt ');
-        view.setUint32(16, 16, true);
-        view.setUint16(20, 1, true);
-        view.setUint16(22, 1, true);
-        view.setUint32(24, 44100, true);
-        view.setUint32(28, 88200, true);
-        view.setUint16(32, 2, true);
-        view.setUint16(34, 16, true);
-        text(36, 'data');
-        view.setUint32(40, samples * 2, true);
-
-        return URL.createObjectURL(new Blob([view.buffer], { type: 'audio/wav' }));
-    }
-
-    function unlockIdleDeck() {
-        const deck = idleDeck();
-        if (deck.getAttribute('src')) return;
-
-        const clip = silentClip();
-        deck.muted = true;
-        deck.src = clip;
-        deck
-            .play()
-            .catch(() => {})
-            .finally(() => {
-                if (deck.getAttribute('src') === clip) releaseDeck(deck);
-                deck.muted = state.muted;
-                URL.revokeObjectURL(clip);
-            });
-    }
-
-    document.addEventListener('pointerdown', unlockIdleDeck, { once: true, capture: true });
-    document.addEventListener('keydown', unlockIdleDeck, { once: true, capture: true });
 
     /* ---------- Arranque ---------- */
 

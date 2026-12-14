@@ -26,6 +26,8 @@ class Login extends Component
 
     public function login(): void
     {
+        $this->email = Str::lower(trim($this->email));
+
         $credentials = $this->validate(
             [
                 'email' => ['required', 'string', 'email'],
@@ -40,7 +42,7 @@ class Login extends Component
 
         $credentials['email'] = Str::lower(trim($credentials['email']));
 
-        $throttleKey = Str::transliterate(Str::lower($this->email)).'|'.request()->ip();
+        $throttleKey = Str::transliterate($credentials['email']).'|'.request()->ip();
 
         if (RateLimiter::tooManyAttempts($throttleKey, self::MAX_ATTEMPTS)) {
             $seconds = RateLimiter::availableIn($throttleKey);

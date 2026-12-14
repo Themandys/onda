@@ -3,10 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\MusicStreamingException;
+use App\Models\UploadedTrack;
 use App\Services\MusicStreamingService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -25,7 +28,30 @@ class DownloadController extends Controller
         Request $request,
         MusicStreamingService $service,
         string $videoId,
-    ): StreamedResponse {
+    ): BinaryFileResponse|StreamedResponse {
+        $uploaded = UploadedTrack::where('video_id', $videoId)->first();
+
+        if ($uploaded) {
+            $name = $uploaded->artist !== '' ? $uploaded->artist.' - '.$uploaded->title : $uploaded->title;
+            $name = str_replace(['/', chr(92), ':', '*', '?', chr(34), '<', '>', '|'], ' ', $name);
+            $extension = match (true) {
+                str_contains($uploaded->mime_type, 'mpeg') => 'mp3',
+                str_contains($uploaded->mime_type, 'mp4') => 'm4a',
+                str_contains($uploaded->mime_type, 'wav') => 'wav',
+                str_contains($uploaded->mime_type, 'ogg') => 'ogg',
+                str_contains($uploaded->mime_type, 'opus') => 'opus',
+                str_contains($uploaded->mime_type, 'flac') => 'flac',
+                str_contains($uploaded->mime_type, 'aac') => 'aac',
+                default => 'webm',
+            };
+
+            return response()->download(
+                Storage::disk('local')->path($uploaded->file_path),
+                Str::limit($name !== '' ? $name : $videoId, 110, '').'.'.$extension,
+                ['Content-Type' => $uploaded->mime_type, 'Cache-Control' => 'private, no-store'],
+            );
+        }
+
         try {
             $stream = $service->getStream($videoId);
         } catch (MusicStreamingException|InvalidArgumentException) {

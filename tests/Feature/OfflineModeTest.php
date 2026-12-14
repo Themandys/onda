@@ -12,6 +12,9 @@ class OfflineModeTest extends TestCase
 
         $response->assertOk();
         $response->assertSee('Tus canciones descargadas');
+        $response->assertSee('data-el="empty-title"', false);
+        $response->assertSee('data-el="empty-help"', false);
+        $response->assertSee('data-el="retry-storage"', false);
     }
 
     public function test_offline_page_does_not_load_livewire_because_it_has_to_work_without_the_server(): void

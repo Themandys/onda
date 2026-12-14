@@ -68,6 +68,75 @@
         @enderror
     </section>
 
+    <section class="mt-10" aria-labelledby="uploaded-audio-heading">
+        <div class="mb-3">
+            <h2 id="uploaded-audio-heading" class="section-title text-ink">Tus archivos de audio</h2>
+            <p class="mt-1 text-sm text-ink/60">Sube archivos que tengas derecho a usar y enlázalos con la misma canción de YouTube que aparece en Onda. Tus archivos quedan privados en tu cuenta.</p>
+        </div>
+
+        <form wire:submit="uploadAudio" class="glass grid gap-3 rounded-2xl p-4 sm:grid-cols-2 sm:p-5">
+            <label class="block text-sm font-medium text-ink">
+                Enlace de YouTube de la canción
+                <input
+                    type="url"
+                    wire:model="audioVideoUrl"
+                    placeholder="https://www.youtube.com/watch?v=…"
+                    required
+                    class="field mt-1.5 w-full"
+                >
+                @error('audioVideoUrl') <span class="field-error" role="alert">{{ $message }}</span> @enderror
+            </label>
+
+            <label class="block text-sm font-medium text-ink">
+                Nombre de la canción
+                <input type="text" wire:model="audioTitle" maxlength="180" required class="field mt-1.5 w-full" placeholder="Nombre de la canción">
+                @error('audioTitle') <span class="field-error" role="alert">{{ $message }}</span> @enderror
+            </label>
+
+            <label class="block text-sm font-medium text-ink">
+                Artista
+                <input type="text" wire:model="audioArtist" maxlength="180" class="field mt-1.5 w-full" placeholder="Nombre del artista">
+                @error('audioArtist') <span class="field-error" role="alert">{{ $message }}</span> @enderror
+            </label>
+
+            <label class="block text-sm font-medium text-ink">
+                Archivo de audio (máximo 50 MB)
+                <input
+                    type="file"
+                    wire:model="audioUpload"
+                    accept=".mp3,.m4a,.aac,.wav,.ogg,.oga,.opus,.webm,.flac,audio/*"
+                    required
+                    class="field mt-1.5 w-full text-sm"
+                >
+                <span wire:loading wire:target="audioUpload" class="mt-1 block text-xs text-ink/60">Subiendo archivo…</span>
+                @error('audioUpload') <span class="field-error" role="alert">{{ $message }}</span> @enderror
+            </label>
+
+            <div class="flex flex-wrap items-center gap-3 sm:col-span-2">
+                <button type="submit" wire:loading.attr="disabled" wire:target="uploadAudio,audioUpload" class="btn-primary rounded-full px-4 py-2 text-sm font-semibold transition disabled:opacity-50">
+                    Guardar archivo
+                </button>
+                <span class="text-xs text-ink/55">MP3, M4A, AAC, WAV, OGG, OPUS, WebM o FLAC</span>
+            </div>
+        </form>
+
+        @if ($uploadedTracks->isNotEmpty())
+            <ul class="glass mt-3 rounded-2xl p-2">
+                @foreach ($uploadedTracks as $uploadedTrack)
+                    <li data-track="{{ json_encode(['video_id' => $uploadedTrack->video_id, 'title' => $uploadedTrack->title, 'artist' => $uploadedTrack->artist, 'thumbnail_url' => 'https://i.ytimg.com/vi/'.$uploadedTrack->video_id.'/hqdefault.jpg']) }}" wire:key="uploaded-audio-{{ $uploadedTrack->id }}" class="flex flex-wrap items-center gap-3 rounded-xl px-3 py-2">
+                        <div class="min-w-0 flex-1">
+                            <p class="truncate text-sm font-medium text-ink">{{ $uploadedTrack->title }}</p>
+                            <p class="truncate text-xs text-ink/60">{{ $uploadedTrack->artist ?: 'Artista desconocido' }} · {{ number_format($uploadedTrack->size_bytes / 1_048_576, 1) }} MB</p>
+                        </div>
+                        <a href="{{ route('download', ['videoId' => $uploadedTrack->video_id]) }}" class="section-link" download>Descargar</a>
+                        <button type="button" data-save-offline class="section-link">Guardar sin conexión</button>
+                        <button type="button" wire:click="removeUploadedAudio({{ $uploadedTrack->id }})" wire:confirm="¿Eliminar este archivo de tu cuenta?" class="section-link text-danger">Eliminar</button>
+                    </li>
+                @endforeach
+            </ul>
+        @endif
+    </section>
+
     {{-- Canciones guardadas sin internet (Offline en la app) --}}
     <section data-track-list class="mt-10" aria-labelledby="offline-heading">
         <div class="mb-2 flex flex-wrap items-end justify-between gap-2">

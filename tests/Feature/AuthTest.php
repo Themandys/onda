@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use App\Livewire\Auth\Login;
 use App\Livewire\Auth\Register;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -37,7 +39,7 @@ class AuthTest extends TestCase
     {
         Livewire::test(Register::class)
             ->set('name', 'Ada Lovelace')
-            ->set('email', 'ada@example.com')
+            ->set('email', '  ADA@Example.com  ')
             ->set('password', 'una-clave-larga')
             ->set('password_confirmation', 'una-clave-larga')
             ->call('register')
@@ -106,6 +108,38 @@ class AuthTest extends TestCase
         $this->assertGuest();
     }
 
+    public function test_registration_rejects_a_legacy_email_with_different_case(): void
+    {
+        $user = User::factory()->create(['email' => 'ada@example.com']);
+        DB::table('users')->where('id', $user->id)->update(['email' => 'Ada@Example.com']);
+
+        Livewire::test(Register::class)
+            ->set('name', 'Otra Ada')
+            ->set('email', 'ADA@example.com')
+            ->set('password', 'una-clave-larga')
+            ->set('password_confirmation', 'una-clave-larga')
+            ->call('register')
+            ->assertSee('Ya hay una cuenta con ese correo.');
+
+        $this->assertDatabaseCount('users', 1);
+        $this->assertGuest();
+    }
+
+    public function test_database_rejects_case_insensitive_email_duplicates(): void
+    {
+        User::factory()->create(['email' => 'ada@example.com']);
+
+        $this->expectException(UniqueConstraintViolationException::class);
+
+        DB::table('users')->insert([
+            'name' => 'Otra Ada',
+            'email' => 'ADA@EXAMPLE.COM',
+            'password' => 'irrelevante',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
     public function test_registration_is_limited_per_connection(): void
     {
         foreach (range(1, 5) as $number) {
@@ -136,6 +170,20 @@ class AuthTest extends TestCase
 
         Livewire::test(Login::class)
             ->set('email', $user->email)
+            ->set('password', 'password')
+            ->call('login')
+            ->assertHasNoErrors()
+            ->assertRedirect(route('home'));
+
+        $this->assertAuthenticatedAs($user);
+    }
+
+    public function test_login_accepts_email_with_different_case_and_spaces(): void
+    {
+        $user = User::factory()->create(['email' => 'ada@example.com']);
+
+        Livewire::test(Login::class)
+            ->set('email', '  ADA@EXAMPLE.COM  ')
             ->set('password', 'password')
             ->call('login')
             ->assertHasNoErrors()

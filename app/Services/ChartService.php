@@ -317,7 +317,7 @@ class ChartService
     private function rememberTracks(string $name, int $limit, callable $entries): array
     {
         $wanted = $limit + self::SPARE;
-        $key = "music:chart:{$this->region}:{$name}:{$wanted}";
+        $key = "music:chart:v2:{$this->region}:{$name}:{$wanted}";
 
         if (is_array($cached = Cache::get($key))) {
             return $cached;
@@ -429,7 +429,7 @@ class ChartService
 
     private function matchKey(string $entryId): string
     {
-        return 'music:chart:match:'.sha1($entryId);
+        return 'music:chart:match:v2:'.sha1($entryId);
     }
 
     private function parseDate(mixed $value): ?string

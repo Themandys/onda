@@ -75,10 +75,11 @@
                 <ul data-el="list" class="glass hidden rounded-2xl p-2" aria-label="Canciones descargadas"></ul>
 
                 <div data-el="empty" class="glass hidden rounded-3xl px-6 py-10 text-center">
-                    <p class="text-base font-semibold text-ink">Todavía no hay canciones guardadas aquí</p>
-                    <p class="mx-auto mt-1.5 max-w-md text-sm text-ink/60">
-                        Cuando tengas conexión, abre el menú «···» de una canción y elige «Guardar sin internet». Las que guardes en este dispositivo aparecerán en esta pantalla.
+                    <p data-el="empty-title" class="text-base font-semibold text-ink">Todavía no hay canciones guardadas aquí</p>
+                    <p data-el="empty-help" class="mx-auto mt-1.5 max-w-md text-sm text-ink/60">
+                        Cuando tengas conexión, abre el menú «···» de una canción y elige «Guardar sin internet». Las canciones se guardan solo en este dispositivo y navegador.
                     </p>
+                    <button data-el="retry-storage" type="button" class="btn-secondary mt-4 hidden rounded-full px-4 py-2 text-xs font-semibold">Reintentar</button>
                 </div>
 
                 <p data-el="notice" role="alert" class="mt-4 hidden text-center text-sm text-danger"></p>
