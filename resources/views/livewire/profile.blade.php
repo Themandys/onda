@@ -351,5 +351,7 @@
                 </div>
             </div>
         </section>
+
+        @include('partials.player-skin-settings')
     </div>
 </div>

@@ -1,6 +1,8 @@
 import { boot as bootBackdrop } from './backdrop';
+import { boot as bootPlayerSkin } from './player-skin';
 
 bootBackdrop();
+bootPlayerSkin();
 
 const RELOADED_AT = 'onda:reloaded-at';
 const RELOAD_GUARD = 20000;

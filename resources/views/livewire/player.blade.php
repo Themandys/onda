@@ -93,9 +93,13 @@
         </div>
     </div>
 
-    <div class="app-player-dock pointer-events-none fixed inset-x-0 bottom-0 z-40">
-        <div class="px-3 pb-3 sm:px-6 sm:pb-5 lg:px-8">
-            <div class="relative mx-auto max-w-6xl">
+    {{--
+        Dónde va el reproductor (data-layout, lo recuerda player-skin.js):
+        docked = abajo de lado a lado · floating = donde lo dejaste · mini = círculo.
+    --}}
+    <div data-el="dock" data-layout="docked" class="app-player-dock pointer-events-none fixed z-40">
+        <div class="player-dock-pad">
+            <div data-el="frame" class="player-frame relative">
                 {{-- Resplandor detrás del reproductor --}}
                 <div class="player-glow" aria-hidden="true"></div>
 
@@ -146,12 +150,28 @@
                     class="playlist-dropdown pointer-events-none absolute -top-3 left-1/2 max-w-[92%] -translate-x-1/2 -translate-y-full truncate rounded-full px-4 py-2 text-xs font-medium text-ink opacity-0 transition duration-300 data-[show=true]:opacity-100"
                 ></p>
 
-                <section class="glass pointer-events-auto relative rounded-3xl px-3 pt-2.5 pb-3 sm:px-5" aria-label="Reproductor">
-                    {{-- Progreso --}}
+                <section data-el="panel" class="player-panel glass pointer-events-auto relative rounded-3xl px-3 pt-2.5 pb-3 sm:px-5" aria-label="Reproductor">
+                    {{-- Asa para mover el reproductor; doble clic lo vuelve a anclar abajo. --}}
+                    <button data-el="grip" type="button" class="player-grip" title="Arrastra para mover el reproductor · doble clic para anclarlo abajo" aria-label="Mover el reproductor">
+                        <span aria-hidden="true"></span>
+                    </button>
+
+                    {{-- Progreso: el relleno puede ser el color del tema, un color o una imagen propia. --}}
                     <div class="flex items-center gap-3 text-[11px] text-ink/60 tabular-nums">
                         <span data-el="current" class="w-9 text-right">0:00</span>
-                        <input data-el="seek" type="range" min="0" max="1000" step="1" value="0" disabled class="range min-w-0 flex-1" aria-label="Posición de la canción">
+                        <div data-el="seek-wrap" class="seek-wrap min-w-0 flex-1">
+                            <span class="seek-track" aria-hidden="true"><span class="seek-fill"></span></span>
+                            <input data-el="seek" type="range" min="0" max="1000" step="1" value="0" disabled class="range range-bare w-full" aria-label="Posición de la canción">
+                        </div>
                         <span data-el="duration" class="w-9">0:00</span>
+                        <div class="player-window-actions">
+                            <button data-el="dock-btn" type="button" class="player-window-btn" title="Anclar abajo" aria-label="Anclar el reproductor abajo">
+                                <svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16M12 4v11m0 0-4-4m4 4 4-4" /></svg>
+                            </button>
+                            <button data-el="minimize" type="button" class="player-window-btn" title="Minimizar" aria-label="Minimizar el reproductor">
+                                <svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12" /></svg>
+                            </button>
+                        </div>
                     </div>
 
                     <div class="mt-1 grid grid-cols-1 items-center gap-2.5 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:gap-6">
@@ -318,6 +338,39 @@
                         </div>
                     </div>
                 </section>
+
+                {{-- Minimizado: círculo con la portada, los botones esenciales y el progreso en su propio color. --}}
+                <div data-el="mini" class="player-mini pointer-events-auto" role="group" aria-label="Reproductor minimizado">
+                    <div data-el="mini-disc" class="player-mini-disc" title="Arrastra para mover">
+                        <img data-el="mini-cover" alt="" referrerpolicy="no-referrer" class="player-mini-cover">
+                        <svg viewBox="0 0 100 100" class="player-mini-ring" aria-hidden="true">
+                            <circle cx="50" cy="50" r="47" pathLength="100" class="player-mini-ring-track" />
+                            <circle data-el="mini-ring" cx="50" cy="50" r="47" pathLength="100" class="player-mini-ring-fill" />
+                        </svg>
+
+                        <div class="player-mini-controls">
+                            <button type="button" data-mini="prev" class="player-mini-btn" aria-label="Anterior">
+                                <svg viewBox="0 0 24 24" class="size-4 -scale-x-100" fill="currentColor" aria-hidden="true"><path d="M5 5.6v12.8a1 1 0 0 0 1.55.83L16 13v5a1 1 0 1 0 2 0V6a1 1 0 1 0-2 0v5L6.55 4.77A1 1 0 0 0 5 5.6Z" /></svg>
+                            </button>
+                            <button type="button" data-mini="toggle" class="player-mini-btn player-mini-play" aria-label="Reproducir o pausar">
+                                <svg viewBox="0 0 24 24" class="size-6 translate-x-px group-data-[status=loading]/player:hidden group-data-[status=playing]/player:hidden" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11.5-6.86a1 1 0 0 0 0-1.72L9.5 4.28A1 1 0 0 0 8 5.14Z" /></svg>
+                                <svg viewBox="0 0 24 24" class="hidden size-6 group-data-[status=playing]/player:block" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4.2" height="15" rx="1.3" /><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.3" /></svg>
+                                <svg viewBox="0 0 24 24" class="hidden size-6 animate-spin group-data-[status=loading]/player:block" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9" /></svg>
+                            </button>
+                            <button type="button" data-mini="next" class="player-mini-btn" aria-label="Siguiente">
+                                <svg viewBox="0 0 24 24" class="size-4" fill="currentColor" aria-hidden="true"><path d="M5 5.6v12.8a1 1 0 0 0 1.55.83L16 13v5a1 1 0 1 0 2 0V6a1 1 0 1 0-2 0v5L6.55 4.77A1 1 0 0 0 5 5.6Z" /></svg>
+                            </button>
+                        </div>
+
+                        <span data-el="mini-time" class="player-mini-time">0:00</span>
+
+                        <button data-el="expand" type="button" class="player-mini-expand" title="Volver al reproductor completo" aria-label="Abrir el reproductor completo">
+                            <svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>
+                        </button>
+                    </div>
+
+                    <div class="player-mini-bar" aria-hidden="true"><span data-el="mini-bar"></span></div>
+                </div>
             </div>
         </div>
     </div>
@@ -367,6 +420,8 @@
             'cover-modal-title', 'cover-modal-artist', 'cover-modal-enqueue', 'cover-modal-play',
             'cover-modal-offline', 'cover-modal-offline-label', 'cover-modal-download',
             'speed-panel',
+            'dock', 'frame', 'panel', 'grip', 'dock-btn', 'minimize', 'seek-wrap',
+            'mini', 'mini-disc', 'mini-cover', 'mini-ring', 'mini-time', 'mini-bar', 'expand',
         ].map((name) => [name, $(name)]),
     );
     const speedToggles = [...root.querySelectorAll('[data-speed-toggle]')];
@@ -1152,6 +1207,7 @@
         ui.duration.textContent = '0:00';
         ui.seek.disabled = true;
         ui.cover.classList.add('opacity-0');
+        ui['mini-cover'].removeAttribute('src');
         renderProgress(0);
         setFavorite(false);
         clearGlow();
@@ -1728,6 +1784,7 @@
         ui.cover.classList.add('opacity-0');
         ui.cover.onload = () => ui.cover.classList.remove('opacity-0');
         ui.cover.src = sized(track.thumbnail_url, 226);
+        ui['mini-cover'].src = sized(track.thumbnail_url, 226);
 
         updateGlow(track);
         highlight();
@@ -1749,6 +1806,10 @@
 
         ui.current.textContent = formatTime(time);
         ui.seek.style.setProperty('--progress', `${ratio * 100}%`);
+        ui['seek-wrap'].style.setProperty('--progress', `${ratio * 100}%`);
+        ui['mini-ring'].style.strokeDashoffset = String(100 - ratio * 100);
+        ui['mini-bar'].style.width = `${ratio * 100}%`;
+        ui['mini-time'].textContent = formatTime(time);
         if (!state.seeking) ui.seek.value = Math.round(ratio * 1000);
     }
 
@@ -2296,5 +2357,138 @@
         setDj,
         state,
     };
+    /*
+     | Posición del reproductor: anclado abajo, flotando donde lo dejes o
+     | minimizado en un círculo. Se arrastra con el asa (o el círculo) y
+     | player-skin.js lo recuerda en este navegador.
+     */
+    const skin = () => window.OndaPlayerSkin;
+    const EDGE = 8;
+
+    function placeAt(element, point) {
+        const box = element.getBoundingClientRect();
+        const x = Math.max(EDGE, Math.min(window.innerWidth - box.width - EDGE, point.x));
+        const y = Math.max(EDGE, Math.min(window.innerHeight - box.height - EDGE, point.y));
+
+        ui.dock.style.setProperty('--player-x', `${Math.round(x)}px`);
+        ui.dock.style.setProperty('--player-y', `${Math.round(y)}px`);
+
+        return { x: Math.round(x), y: Math.round(y) };
+    }
+
+    function syncDockSpace() {
+        const docked = ui.dock.dataset.layout === 'docked';
+        const height = docked ? ui.dock.getBoundingClientRect().height : 0;
+
+        document.documentElement.style.setProperty('--dock-space', `${Math.round(height)}px`);
+        document.documentElement.dataset.playerLayout = ui.dock.dataset.layout;
+    }
+
+    function applyLayout(settings = skin()?.get()) {
+        if (!settings) return;
+
+        ui.dock.dataset.layout = settings.layout;
+
+        if (settings.layout === 'floating' && settings.position) placeAt(ui.frame, settings.position);
+        if (settings.layout === 'mini') {
+            placeAt(ui.frame, settings.miniPosition ?? {
+                x: window.innerWidth - ui.frame.getBoundingClientRect().width - 24,
+                y: window.innerHeight - ui.frame.getBoundingClientRect().height - 24,
+            });
+        }
+
+        // Los paneles de fila y velocidad no caben en el círculo.
+        if (settings.layout === 'mini') root.querySelectorAll('[data-open="true"]').forEach((el) => (el.dataset.open = 'false'));
+
+        syncDockSpace();
+    }
+
+    function setLayout(layout, extra = {}) {
+        applyLayout(skin()?.save({ layout, ...extra }));
+    }
+
+    function draggable(handle, layoutWhileDragging, key) {
+        let start = null;
+
+        handle.addEventListener('pointerdown', (event) => {
+            if (event.button !== 0 || event.target.closest('button:not([data-el="grip"])')) return;
+
+            const box = ui.frame.getBoundingClientRect();
+            start = { pointer: event.pointerId, dx: event.clientX - box.left, dy: event.clientY - box.top, moved: false, x: event.clientX, y: event.clientY };
+            handle.setPointerCapture(event.pointerId);
+        });
+
+        handle.addEventListener('pointermove', (event) => {
+            if (!start || event.pointerId !== start.pointer) return;
+            if (!start.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) return;
+
+            if (!start.moved) {
+                start.moved = true;
+                if (ui.dock.dataset.layout !== layoutWhileDragging) {
+                    ui.dock.dataset.layout = layoutWhileDragging;
+                    // Al soltarse del borde, el reproductor se encoge: el asa (centrada) sigue bajo el puntero.
+                    start.dx = ui.frame.getBoundingClientRect().width / 2;
+                    syncDockSpace();
+                }
+                ui.dock.dataset.dragging = 'true';
+            }
+
+            placeAt(ui.frame, { x: event.clientX - start.dx, y: event.clientY - start.dy });
+        });
+
+        const finish = (event) => {
+            if (!start || event.pointerId !== start.pointer) return;
+
+            const moved = start.moved;
+            start = null;
+            delete ui.dock.dataset.dragging;
+            if (!moved) return;
+
+            const box = ui.frame.getBoundingClientRect();
+            skin()?.save({ layout: layoutWhileDragging, [key]: { x: Math.round(box.left), y: Math.round(box.top) } });
+            handle.dataset.justDragged = 'true';
+            setTimeout(() => delete handle.dataset.justDragged, 0);
+        };
+
+        handle.addEventListener('pointerup', finish);
+        handle.addEventListener('pointercancel', finish);
+    }
+
+    draggable(ui.grip, 'floating', 'position');
+    draggable(ui['mini-disc'], 'mini', 'miniPosition');
+
+    ui.grip.addEventListener('dblclick', () => setLayout('docked'));
+    ui['dock-btn'].addEventListener('click', () => setLayout('docked'));
+    ui.minimize.addEventListener('click', () => setLayout('mini'));
+    ui.expand.addEventListener('click', () => {
+        const settings = skin()?.get();
+        setLayout(settings?.position ? 'floating' : 'docked');
+    });
+
+    // Los botones del círculo hacen lo mismo que los del reproductor completo.
+    root.querySelectorAll('[data-mini]').forEach((button) => {
+        button.addEventListener('click', (event) => {
+            if (ui['mini-disc'].dataset.justDragged) return event.preventDefault();
+            ui[button.dataset.mini]?.click();
+        });
+    });
+
+    // Tocar la barra del círculo también mueve la canción.
+    root.querySelector('.player-mini-bar').addEventListener('click', (event) => {
+        if (ui.seek.disabled) return;
+        const box = event.currentTarget.getBoundingClientRect();
+        ui.seek.value = Math.round(((event.clientX - box.left) / box.width) * 1000);
+        ui.seek.dispatchEvent(new Event('input'));
+        ui.seek.dispatchEvent(new Event('change'));
+    });
+
+    window.addEventListener('onda:player-skin-changed', (event) => {
+        if (event.detail.layout !== ui.dock.dataset.layout) applyLayout(event.detail);
+    });
+
+    window.addEventListener('resize', () => applyLayout());
+    new ResizeObserver(syncDockSpace).observe(ui.dock);
+    applyLayout();
 </script>
+
 @endscript

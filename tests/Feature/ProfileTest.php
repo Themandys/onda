@@ -199,4 +199,15 @@ class ProfileTest extends TestCase
 
         $this->assertSame(30, $other->refresh()->transparency);
     }
+
+    public function test_the_appearance_page_offers_player_customization_and_the_player_can_be_minimized(): void
+    {
+        $this->actingAs(User::factory()->create())
+            ->get(route('profile'))
+            ->assertOk()
+            ->assertSee('Relleno de la barra de progreso')
+            ->assertSee('Progreso al minimizar')
+            ->assertSee('aria-label="Minimizar el reproductor"', false)
+            ->assertSee('aria-label="Mover el reproductor"', false);
+    }
 }
