@@ -2482,9 +2482,44 @@
         ui.seek.dispatchEvent(new Event('change'));
     });
 
+    // Fondo en video del reproductor (Perfil → Reproductor): un <video> mudo en bucle detrás de los controles.
+    function syncPanelVideo(url) {
+        let video = ui.panel.querySelector('.player-panel-video');
+
+        if (!url) {
+            video?.remove();
+            return;
+        }
+
+        if (!video) {
+            video = document.createElement('video');
+            video.className = 'player-panel-video';
+            video.muted = true;
+            video.loop = true;
+            video.playsInline = true;
+            video.setAttribute('aria-hidden', 'true');
+            ui.panel.prepend(video);
+        }
+
+        if (video.dataset.src !== url) {
+            video.dataset.src = url;
+            video.src = url;
+        }
+
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) video.play().catch(() => {});
+    }
+
     window.addEventListener('onda:player-skin-changed', (event) => {
         if (event.detail.layout !== ui.dock.dataset.layout) applyLayout(event.detail);
+        syncPanelVideo(event.detail.panelVideo);
     });
+
+    document.addEventListener('visibilitychange', () => {
+        const video = ui.panel.querySelector('.player-panel-video');
+        if (video) document.hidden ? video.pause() : video.play().catch(() => {});
+    });
+
+    if (skin()?.get().panelFill === 'image') syncPanelVideo(skin()?.panelVideo());
 
     window.addEventListener('resize', () => applyLayout());
     new ResizeObserver(syncDockSpace).observe(ui.dock);

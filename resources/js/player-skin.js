@@ -56,6 +56,8 @@ const isPoint = (value) => value && Number.isFinite(value.x) && Number.isFinite(
 
 /** @type {{ seek: string|null, panel: string|null }} direcciones blob: de las imágenes guardadas */
 const images = { seek: null, panel: null };
+/** ¿El fondo del reproductor es un video (en vez de una imagen)? */
+let panelIsVideo = false;
 
 /* ---------- Ajustes ---------- */
 
@@ -173,7 +175,11 @@ async function shrink(file) {
 function showImage(slot, blob) {
     if (images[slot]) URL.revokeObjectURL(images[slot]);
     images[slot] = blob ? URL.createObjectURL(blob) : null;
+    if (slot === 'panel') panelIsVideo = Boolean(blob?.type?.startsWith('video/'));
 }
+
+/** Los videos del reproductor se guardan tal cual: un bucle corto y ligero. */
+const PANEL_VIDEO_BYTES = 30 * 1024 * 1024;
 
 /** Ajuste que dice si se usa cada imagen: la barra (fill) o el fondo (panelFill). */
 const FILL_SETTING = { seek: 'fill', panel: 'panelFill' };
@@ -181,9 +187,17 @@ const FILL_SETTING = { seek: 'fill', panel: 'panelFill' };
 /** Usa la imagen en la barra de progreso (slot «seek») o de fondo del reproductor («panel»). */
 export async function setImage(file, slot = 'seek') {
     if (!IMAGE_KEYS[slot]) throw new SkinError('No se puede poner una imagen ahí.');
-    if (!file?.type?.startsWith('image/')) throw new SkinError('Elige una imagen (JPG, PNG, WebP o GIF).');
+    const isVideo = slot === 'panel' && file?.type?.startsWith('video/');
 
-    const blob = file.type === 'image/gif' && file.size <= 8 * 1024 * 1024 ? file : await shrink(file);
+    if (!isVideo && !file?.type?.startsWith('image/')) {
+        throw new SkinError(slot === 'panel' ? 'Elige una imagen, un GIF o un video (MP4 o WebM).' : 'Elige una imagen (JPG, PNG, WebP o GIF).');
+    }
+
+    if (isVideo && file.size > PANEL_VIDEO_BYTES) {
+        throw new SkinError(`Ese video pesa ${(file.size / 1024 / 1024).toFixed(1)} MB. Usa uno ligero, de hasta 30 MB.`);
+    }
+
+    const blob = isVideo || (file.type === 'image/gif' && file.size <= 8 * 1024 * 1024) ? file : await shrink(file);
 
     try {
         await transact('readwrite', (store) => store.put(blob, IMAGE_KEYS[slot]));
@@ -212,6 +226,7 @@ export async function clearImage(slot = 'seek') {
 }
 
 export const image = (slot = 'seek') => images[slot] ?? null;
+export const panelVideo = () => (panelIsVideo ? images.panel : null);
 
 /* ---------- Pintado ---------- */
 
@@ -223,7 +238,7 @@ function apply(settings = get()) {
             : '';
 
     const panel = settings.panelFill === 'image' && images.panel
-        ? `url("${images.panel}") center / cover no-repeat`
+        ? (panelIsVideo ? 'transparent' : `url("${images.panel}") center / cover no-repeat`)
         : settings.panelFill === 'color'
             ? settings.panelColor
             : '';
@@ -250,17 +265,18 @@ function apply(settings = get()) {
 
     root.dataset.playerGlass = settings.glass === null ? 'theme' : 'custom';
     root.dataset.playerPanel = panel === '' ? 'theme' : 'custom';
+    root.dataset.playerPanelVideo = String(settings.panelFill === 'image' && panelIsVideo);
     root.dataset.playerButtons = customButtons
         ? 'color'
         : settings.buttonHue !== 0 || settings.buttonStrength !== DEFAULTS.buttonStrength ? 'tuned' : 'song';
 
-    window.dispatchEvent(new CustomEvent('onda:player-skin-changed', { detail: { ...settings, image: images.seek, panelImage: images.panel } }));
+    window.dispatchEvent(new CustomEvent('onda:player-skin-changed', { detail: { ...settings, image: images.seek, panelImage: images.panel, panelVideo: panelIsVideo && settings.panelFill === 'image' ? images.panel : null, panelIsVideo } }));
 }
 
 /* ---------- Arranque ---------- */
 
 export async function boot() {
-    window.OndaPlayerSkin = { get, save, reset, setImage, clearImage, image, DEFAULTS };
+    window.OndaPlayerSkin = { get, save, reset, setImage, clearImage, image, panelVideo, DEFAULTS };
 
     apply();
 

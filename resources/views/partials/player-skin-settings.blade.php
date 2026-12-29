@@ -167,10 +167,10 @@
         {{-- Fondo del reproductor (lo negro) --}}
         <div class="border-t border-ink/10 pt-5">
             <p class="text-sm font-semibold text-ink">Fondo del reproductor</p>
-            <p class="mt-0.5 text-xs text-ink/60">Cambia lo negro de la barra de abajo por un color o una imagen tuya.</p>
+            <p class="mt-0.5 text-xs text-ink/60">Cambia lo negro del recuadro del reproductor (donde están los botones y la barra) por un color, una imagen, un GIF o un video animado.</p>
 
             <div class="mt-3 inline-flex rounded-full bg-ink/8 p-1 text-xs font-medium" role="radiogroup" aria-label="Fondo del reproductor">
-                <template x-for="[value, label] in [['theme', 'Tema'], ['color', 'Color'], ['image', 'Imagen']]" :key="'panel' + value">
+                <template x-for="[value, label] in [['theme', 'Tema'], ['color', 'Color'], ['image', 'Imagen o video']]" :key="'panel' + value">
                     <button
                         type="button"
                         role="radio"
@@ -201,12 +201,14 @@
             </div>
 
             <div class="mt-4 flex flex-wrap items-center gap-3" x-show="s.panelFill === 'image' || panelImage" x-cloak>
-                <span class="player-skin-image-preview" x-bind:style="panelImage ? { backgroundImage: 'url(' + panelImage + ')' } : {}"></span>
+                <span class="player-skin-image-preview overflow-hidden" x-bind:style="panelImage && ! s.panelIsVideo ? { backgroundImage: 'url(' + panelImage + ')' } : {}">
+                    <template x-if="panelImage && s.panelIsVideo"><video x-bind:src="panelImage" muted loop autoplay playsinline class="size-full object-cover"></video></template>
+                </span>
                 <label class="btn-secondary cursor-pointer rounded-full px-4 py-2 text-xs font-medium whitespace-nowrap transition">
-                    <span x-text="busy ? 'Preparando…' : (panelImage ? 'Cambiar imagen' : 'Elegir imagen')">Elegir imagen</span>
-                    <input x-ref="panelImage" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" class="sr-only" x-on:change="pick($event, 'panel')" aria-label="Elegir imagen de fondo para el reproductor">
+                    <span x-text="busy ? 'Preparando…' : (panelImage ? 'Cambiar' : 'Elegir imagen o video')">Elegir imagen o video</span>
+                    <input x-ref="panelImage" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif,video/mp4,video/webm,video/quicktime" class="sr-only" x-on:change="pick($event, 'panel')" aria-label="Elegir imagen o video de fondo para el reproductor">
                 </label>
-                <button type="button" x-show="panelImage" x-on:click="removeImage('panel')" class="btn-secondary rounded-full px-4 py-2 text-xs font-medium whitespace-nowrap transition">Quitar imagen</button>
+                <button type="button" x-show="panelImage" x-on:click="removeImage('panel')" class="btn-secondary rounded-full px-4 py-2 text-xs font-medium whitespace-nowrap transition">Quitar</button>
             </div>
 
             <div class="mt-5 grid gap-5 sm:grid-cols-2" x-show="s.panelFill !== 'theme'" x-cloak>
