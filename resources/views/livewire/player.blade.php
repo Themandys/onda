@@ -549,16 +549,25 @@
         try { savedWindow = JSON.parse(localStorage.getItem('onda-youtube-window') || '{}'); } catch {}
         let compact = Boolean(savedWindow.compact);
         let width = sizes.includes(savedWindow.width) ? savedWindow.width : 300;
+        // Transparencia regulable, sin llegar a ocultarlo: YouTube exige que su reproductor se vea.
+        const MIN_OPACITY = 40;
+        let opacity = Math.min(100, Math.max(MIN_OPACITY, Number(savedWindow.opacity) || 100));
 
         host.className = 'video-host';
         host.dataset.show = 'false';
         host.dataset.compact = String(compact);
         const bar = document.createElement('div');
         bar.className = 'video-host-bar';
-        bar.innerHTML = `<span class="video-host-label">YouTube</span><div class="video-host-actions"><button type="button" data-video-action="smaller" aria-label="Hacer video más chico">−</button><button type="button" data-video-action="larger" aria-label="Hacer video más grande">+</button><button type="button" data-video-action="compact" aria-label="Minimizar o restaurar video">▁</button></div>`;
+        bar.innerHTML = `<span class="video-host-label">YouTube</span><div class="video-host-actions"><input type="range" class="video-host-opacity" min="${MIN_OPACITY}" max="100" step="5" value="${opacity}" aria-label="Transparencia del video" title="Transparencia"><button type="button" data-video-action="smaller" aria-label="Hacer video más chico">−</button><button type="button" data-video-action="larger" aria-label="Hacer video más grande">+</button><button type="button" data-video-action="compact" aria-label="Minimizar o restaurar video">▁</button></div>`;
         const frame = document.createElement('div');
         frame.className = 'video-host-frame';
         host.append(bar, frame);
+        host.style.setProperty('--video-opacity', opacity / 100);
+        bar.querySelector('.video-host-opacity').addEventListener('input', (event) => {
+            opacity = Number(event.target.value);
+            host.style.setProperty('--video-opacity', opacity / 100);
+            saveWindow();
+        });
         document.documentElement.append(host);
 
         function place() {
@@ -571,8 +580,8 @@
             Object.assign(host.style, { left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${h}px` });
         }
         function saveWindow() {
-            try { localStorage.setItem('onda-youtube-window', JSON.stringify({ left: parseFloat(host.style.left), top: parseFloat(host.style.top), width, compact })); } catch {}
-            savedWindow = { left: parseFloat(host.style.left), top: parseFloat(host.style.top), width, compact };
+            try { localStorage.setItem('onda-youtube-window', JSON.stringify({ left: parseFloat(host.style.left), top: parseFloat(host.style.top), width, compact, opacity })); } catch {}
+            savedWindow = { left: parseFloat(host.style.left), top: parseFloat(host.style.top), width, compact, opacity };
         }
         place();
         host.addEventListener('click', (event) => {
@@ -586,7 +595,7 @@
         });
         let drag = null;
         bar.addEventListener('pointerdown', (event) => {
-            if (event.target.closest('button')) return;
+            if (event.target.closest('button, input')) return;
             const rect = host.getBoundingClientRect();
             drag = { x: event.clientX - rect.left, y: event.clientY - rect.top };
             bar.setPointerCapture(event.pointerId);

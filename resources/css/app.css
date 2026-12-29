@@ -1523,6 +1523,17 @@ html[data-scheme='light'] {
         display: flex;
     }
 
+    /* Transparencia elegida en su barra. */
+    .video-host {
+        opacity: var(--video-opacity, 1);
+    }
+
+    .video-host-opacity {
+        width: 4.5rem;
+        accent-color: #fff;
+        cursor: pointer;
+    }
+
     .video-host-bar {
         display: flex;
         flex: 0 0 34px;
@@ -1540,6 +1551,7 @@ html[data-scheme='light'] {
 
     .video-host-actions {
         display: flex;
+        align-items: center;
         gap: 0.25rem;
     }
 
