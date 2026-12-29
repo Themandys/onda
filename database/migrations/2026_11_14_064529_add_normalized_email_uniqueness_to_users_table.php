@@ -23,6 +23,13 @@ return new class extends Migration
         }
 
         DB::statement('UPDATE users SET email = LOWER(TRIM(email)) WHERE email <> LOWER(TRIM(email))');
+
+        // MySQL/MariaDB no admiten índices sobre expresiones; ahí basta el índice
+        // único de `email`, que ya compara sin distinguir mayúsculas.
+        if (! $this->supportsExpressionIndexes()) {
+            return;
+        }
+
         DB::statement(
             'CREATE UNIQUE INDEX users_email_normalized_unique ON users (LOWER(TRIM(email)))'
         );
@@ -33,6 +40,13 @@ return new class extends Migration
      */
     public function down(): void
     {
-        DB::statement('DROP INDEX IF EXISTS users_email_normalized_unique');
+        if ($this->supportsExpressionIndexes()) {
+            DB::statement('DROP INDEX IF EXISTS users_email_normalized_unique');
+        }
+    }
+
+    private function supportsExpressionIndexes(): bool
+    {
+        return in_array(DB::getDriverName(), ['sqlite', 'pgsql'], true);
     }
 };
