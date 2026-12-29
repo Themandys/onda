@@ -10,14 +10,16 @@
 <section wire:ignore class="glass min-w-0 rounded-3xl p-5 sm:p-6 xl:col-span-2" aria-labelledby="player-skin-heading"
     x-data="{
         s: window.OndaPlayerSkin?.get() ?? {},
-        image: window.OndaPlayerSkin?.image() ?? null,
+        image: window.OndaPlayerSkin?.image('seek') ?? null,
+        panelImage: window.OndaPlayerSkin?.image('panel') ?? null,
+        panelSwatches: ['#0a0a0a', '#1f2937', '#312e81', '#4c0519', '#064e3b', '#78350f', '#f5f5f4', '#1ed760'],
         busy: false,
         error: '',
         swatches: @js($swatches),
         set(change) {
             this.s = window.OndaPlayerSkin.save(change);
         },
-        async pick(event) {
+        async pick(event, slot = 'seek') {
             const file = event.target.files[0];
             event.target.value = '';
             if (! file) return;
@@ -26,27 +28,29 @@
             this.busy = true;
 
             try {
-                this.s = await window.OndaPlayerSkin.setImage(file);
-                this.image = window.OndaPlayerSkin.image();
+                this.s = await window.OndaPlayerSkin.setImage(file, slot);
+                this.image = window.OndaPlayerSkin.image('seek');
+                this.panelImage = window.OndaPlayerSkin.image('panel');
             } catch (problem) {
                 this.error = problem?.message || 'No se pudo usar esa imagen. Prueba con otra.';
             } finally {
                 this.busy = false;
             }
         },
-        async removeImage() {
-            this.s = await window.OndaPlayerSkin.clearImage();
-            this.image = null;
+        async removeImage(slot = 'seek') {
+            this.s = await window.OndaPlayerSkin.clearImage(slot);
+            slot === 'seek' ? (this.image = null) : (this.panelImage = null);
         },
         async resetAll() {
             this.s = await window.OndaPlayerSkin.reset();
             this.image = null;
+            this.panelImage = null;
         },
         percent(value, min, max) {
             return ((value - min) / (max - min) * 100) + '%';
         },
     }"
-    x-on:onda:player-skin-changed.window="s = { ...$event.detail }; image = $event.detail.image"
+    x-on:onda:player-skin-changed.window="s = { ...$event.detail }; image = $event.detail.image; panelImage = $event.detail.panelImage"
 >
     <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -157,6 +161,134 @@
                     x-bind:value="s.opacity" x-bind:style="{ '--progress': percent(s.opacity, 20, 100) }"
                     x-on:input="set({ opacity: Number($event.target.value) })">
                 <p class="mt-1 text-[11px] text-ink/45">Al pasar el ratón por encima se ve completo.</p>
+            </div>
+        </div>
+
+        {{-- Fondo del reproductor (lo negro) --}}
+        <div class="border-t border-ink/10 pt-5">
+            <p class="text-sm font-semibold text-ink">Fondo del reproductor</p>
+            <p class="mt-0.5 text-xs text-ink/60">Cambia lo negro de la barra de abajo por un color o una imagen tuya.</p>
+
+            <div class="mt-3 inline-flex rounded-full bg-ink/8 p-1 text-xs font-medium" role="radiogroup" aria-label="Fondo del reproductor">
+                <template x-for="[value, label] in [['theme', 'Tema'], ['color', 'Color'], ['image', 'Imagen']]" :key="'panel' + value">
+                    <button
+                        type="button"
+                        role="radio"
+                        x-bind:aria-checked="s.panelFill === value"
+                        x-on:click="value === 'image' && ! panelImage ? $refs.panelImage.click() : set({ panelFill: value })"
+                        x-bind:class="s.panelFill === value ? 'bg-ink text-paper' : 'text-ink/70 hover:text-ink'"
+                        class="rounded-full px-4 py-1.5 transition"
+                        x-text="label"
+                    ></button>
+                </template>
+            </div>
+
+            <div class="mt-4 flex flex-wrap items-center gap-2" x-show="s.panelFill === 'color'" x-cloak>
+                <template x-for="color in panelSwatches" :key="'panel' + color">
+                    <button
+                        type="button"
+                        class="size-7 rounded-full border border-ink/15 transition hover:scale-110"
+                        x-bind:style="{ background: color }"
+                        x-bind:class="s.panelColor === color && 'ring-2 ring-ink ring-offset-2 ring-offset-paper'"
+                        x-bind:aria-label="'Fondo del reproductor en ' + color"
+                        x-on:click="set({ panelFill: 'color', panelColor: color })"
+                    ></button>
+                </template>
+                <label class="relative grid size-7 cursor-pointer place-items-center overflow-hidden rounded-full border border-ink/15 text-[10px] text-ink/70" title="Otro color">
+                    +
+                    <input type="color" class="absolute inset-0 cursor-pointer opacity-0" x-bind:value="s.panelColor" x-on:input="set({ panelFill: 'color', panelColor: $event.target.value })" aria-label="Elegir otro color de fondo para el reproductor">
+                </label>
+            </div>
+
+            <div class="mt-4 flex flex-wrap items-center gap-3" x-show="s.panelFill === 'image' || panelImage" x-cloak>
+                <span class="player-skin-image-preview" x-bind:style="panelImage ? { backgroundImage: 'url(' + panelImage + ')' } : {}"></span>
+                <label class="btn-secondary cursor-pointer rounded-full px-4 py-2 text-xs font-medium whitespace-nowrap transition">
+                    <span x-text="busy ? 'Preparando…' : (panelImage ? 'Cambiar imagen' : 'Elegir imagen')">Elegir imagen</span>
+                    <input x-ref="panelImage" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" class="sr-only" x-on:change="pick($event, 'panel')" aria-label="Elegir imagen de fondo para el reproductor">
+                </label>
+                <button type="button" x-show="panelImage" x-on:click="removeImage('panel')" class="btn-secondary rounded-full px-4 py-2 text-xs font-medium whitespace-nowrap transition">Quitar imagen</button>
+            </div>
+
+            <div class="mt-5 grid gap-5 sm:grid-cols-2" x-show="s.panelFill !== 'theme'" x-cloak>
+                <div>
+                    <div class="flex items-baseline justify-between gap-3">
+                        <label for="skin-panel-hue" class="text-sm font-medium text-ink">Tono</label>
+                        <output for="skin-panel-hue" class="text-xs text-ink/60 tabular-nums" x-text="(s.panelHue > 0 ? '+' : '') + s.panelHue + '°'"></output>
+                    </div>
+                    <input id="skin-panel-hue" type="range" min="-180" max="180" step="1" class="range range-control range-hue mt-3 w-full"
+                        x-bind:value="s.panelHue" x-on:input="set({ panelHue: Number($event.target.value) })">
+                </div>
+                <div>
+                    <div class="flex items-baseline justify-between gap-3">
+                        <label for="skin-panel-brightness" class="text-sm font-medium text-ink">Brillo</label>
+                        <output for="skin-panel-brightness" class="text-xs text-ink/60 tabular-nums" x-text="s.panelBrightness + ' %'"></output>
+                    </div>
+                    <input id="skin-panel-brightness" type="range" min="30" max="130" step="1" class="range range-control mt-3 w-full"
+                        x-bind:value="s.panelBrightness" x-bind:style="{ '--progress': percent(s.panelBrightness, 30, 130) }"
+                        x-on:input="set({ panelBrightness: Number($event.target.value) })">
+                </div>
+                <p class="text-[11px] text-ink/45 sm:col-span-2">La transparencia del fondo es la de «Transparencia del reproductor».</p>
+            </div>
+        </div>
+
+        {{-- Botones de reproducir --}}
+        <div class="border-t border-ink/10 pt-5">
+            <p class="text-sm font-semibold text-ink">Botones de reproducir</p>
+            <p class="mt-0.5 text-xs text-ink/60">Anterior, reproducir y siguiente. De serie toman los colores de la portada que suena.</p>
+
+            <div class="mt-3 inline-flex rounded-full bg-ink/8 p-1 text-xs font-medium" role="radiogroup" aria-label="Color de los botones">
+                <template x-for="[value, label] in [['song', 'De la portada'], ['color', 'Color propio']]" :key="'btn' + value">
+                    <button
+                        type="button"
+                        role="radio"
+                        x-bind:aria-checked="s.buttonFill === value"
+                        x-on:click="set({ buttonFill: value })"
+                        x-bind:class="s.buttonFill === value ? 'bg-ink text-paper' : 'text-ink/70 hover:text-ink'"
+                        class="rounded-full px-4 py-1.5 transition"
+                        x-text="label"
+                    ></button>
+                </template>
+            </div>
+
+            <div class="mt-4 flex flex-wrap items-center gap-2" x-show="s.buttonFill === 'color'" x-cloak>
+                <template x-for="color in swatches" :key="'btn' + color">
+                    <button
+                        type="button"
+                        class="size-7 rounded-full border border-ink/15 transition hover:scale-110"
+                        x-bind:style="{ background: color }"
+                        x-bind:class="s.buttonColor === color && 'ring-2 ring-ink ring-offset-2 ring-offset-paper'"
+                        x-bind:aria-label="'Botones en ' + color"
+                        x-on:click="set({ buttonFill: 'color', buttonColor: color })"
+                    ></button>
+                </template>
+                <label class="relative grid size-7 cursor-pointer place-items-center overflow-hidden rounded-full border border-ink/15 text-[10px] text-ink/70" title="Otro color">
+                    +
+                    <input type="color" class="absolute inset-0 cursor-pointer opacity-0" x-bind:value="s.buttonColor" x-on:input="set({ buttonFill: 'color', buttonColor: $event.target.value })" aria-label="Elegir otro color para los botones">
+                </label>
+            </div>
+
+            <div class="mt-5 grid gap-5 sm:grid-cols-2">
+                <div>
+                    <div class="flex items-baseline justify-between gap-3">
+                        <label for="skin-button-hue" class="text-sm font-medium text-ink">Tono</label>
+                        <output for="skin-button-hue" class="text-xs text-ink/60 tabular-nums" x-text="(s.buttonHue > 0 ? '+' : '') + s.buttonHue + '°'"></output>
+                    </div>
+                    <input id="skin-button-hue" type="range" min="-180" max="180" step="1" class="range range-control range-hue mt-3 w-full"
+                        x-bind:value="s.buttonHue" x-on:input="set({ buttonHue: Number($event.target.value) })">
+                </div>
+                <div>
+                    <div class="flex items-baseline justify-between gap-3">
+                        <label for="skin-button-strength" class="text-sm font-medium text-ink">Intensidad del color</label>
+                        <output for="skin-button-strength" class="text-xs text-ink/60 tabular-nums" x-text="s.buttonStrength + ' %'"></output>
+                    </div>
+                    <input id="skin-button-strength" type="range" min="10" max="95" step="1" class="range range-control mt-3 w-full"
+                        x-bind:value="s.buttonStrength" x-bind:style="{ '--progress': percent(s.buttonStrength, 10, 95) }"
+                        x-on:input="set({ buttonStrength: Number($event.target.value) })">
+                    <div class="mt-1 flex justify-between text-[11px] text-ink/45" aria-hidden="true">
+                        <span>Cristal</span>
+                        <span>Color lleno</span>
+                    </div>
+                </div>
             </div>
         </div>
 

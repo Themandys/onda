@@ -207,6 +207,8 @@ class ProfileTest extends TestCase
             ->assertOk()
             ->assertSee('Relleno de la barra de progreso')
             ->assertSee('Progreso al minimizar')
+            ->assertSee('Fondo del reproductor')
+            ->assertSee('Botones de reproducir')
             ->assertSee('aria-label="Minimizar el reproductor"', false)
             ->assertSee('aria-label="Mover el reproductor"', false);
     }

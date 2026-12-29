@@ -10,7 +10,8 @@
 const SETTINGS_KEY = 'onda:player-skin';
 const DB_NAME = 'onda-player-skin-v1';
 const STORE = 'media';
-const IMAGE_KEY = 'seek-image';
+/** Imágenes propias: la de la barra de progreso y la del fondo del reproductor. */
+const IMAGE_KEYS = { seek: 'seek-image', panel: 'panel-image' };
 const IMAGE_SIDE = 1600;
 
 export const DEFAULTS = Object.freeze({
@@ -25,6 +26,19 @@ export const DEFAULTS = Object.freeze({
     glass: null,
     /** Opacidad de todo el reproductor (20-100). */
     opacity: 100,
+    /** Fondo del reproductor: theme = el del tema · color · image. */
+    panelFill: 'theme',
+    panelColor: '#0a0a0a',
+    /** Giro de tono del fondo, en grados (-180 a 180). */
+    panelHue: 0,
+    /** Brillo del fondo (30-130 %): bájalo si la imagen no deja leer. */
+    panelBrightness: 100,
+    /** Botones de reproducir: song = colores de la portada · color = uno propio. */
+    buttonFill: 'song',
+    buttonColor: '#1ed760',
+    buttonHue: 0,
+    /** Cuánto color llevan los botones de cristal (10-95 %). */
+    buttonStrength: 58,
     /** Color del progreso dentro del reproductor minimizado. */
     miniColor: '#ff4d8d',
     /** docked = abajo de lado a lado · floating = movido · mini = círculo */
@@ -40,8 +54,8 @@ const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const isColor = (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 const isPoint = (value) => value && Number.isFinite(value.x) && Number.isFinite(value.y);
 
-let imageUrl = null;
-let hasImage = false;
+/** @type {{ seek: string|null, panel: string|null }} direcciones blob: de las imágenes guardadas */
+const images = { seek: null, panel: null };
 
 /* ---------- Ajustes ---------- */
 
@@ -56,6 +70,14 @@ function sanitize(raw) {
         glass: value.glass === null || value.glass === '' ? null : clamp(Math.round(Number(value.glass)) || 0, 0, 100),
         opacity: clamp(Math.round(Number(value.opacity)) || DEFAULTS.opacity, 20, 100),
         miniColor: isColor(value.miniColor) ? value.miniColor : DEFAULTS.miniColor,
+        panelFill: ['theme', 'color', 'image'].includes(value.panelFill) ? value.panelFill : DEFAULTS.panelFill,
+        panelColor: isColor(value.panelColor) ? value.panelColor : DEFAULTS.panelColor,
+        panelHue: clamp(Math.round(Number(value.panelHue)) || 0, -180, 180),
+        panelBrightness: clamp(Math.round(Number(value.panelBrightness)) || DEFAULTS.panelBrightness, 30, 130),
+        buttonFill: ['song', 'color'].includes(value.buttonFill) ? value.buttonFill : DEFAULTS.buttonFill,
+        buttonColor: isColor(value.buttonColor) ? value.buttonColor : DEFAULTS.buttonColor,
+        buttonHue: clamp(Math.round(Number(value.buttonHue)) || 0, -180, 180),
+        buttonStrength: clamp(Math.round(Number(value.buttonStrength)) || DEFAULTS.buttonStrength, 10, 95),
         layout: ['docked', 'floating', 'mini'].includes(value.layout) ? value.layout : DEFAULTS.layout,
         position: isPoint(value.position) ? { x: value.position.x, y: value.position.y } : null,
         miniPosition: isPoint(value.miniPosition) ? { x: value.miniPosition.x, y: value.miniPosition.y } : null,
@@ -90,7 +112,8 @@ export function save(change) {
 
 /** Vuelve al aspecto de serie; la imagen se borra y la posición se olvida. */
 export async function reset() {
-    await clearImage();
+    await clearImage('seek');
+    await clearImage('panel');
     write(sanitize(null));
     apply(sanitize(null));
 
@@ -147,56 +170,72 @@ async function shrink(file) {
     return blob;
 }
 
-function showImage(blob) {
-    if (imageUrl) URL.revokeObjectURL(imageUrl);
-    imageUrl = blob ? URL.createObjectURL(blob) : null;
-    hasImage = Boolean(blob);
+function showImage(slot, blob) {
+    if (images[slot]) URL.revokeObjectURL(images[slot]);
+    images[slot] = blob ? URL.createObjectURL(blob) : null;
 }
 
-/** Usa la imagen como relleno de la barra de progreso. */
-export async function setImage(file) {
+/** Ajuste que dice si se usa cada imagen: la barra (fill) o el fondo (panelFill). */
+const FILL_SETTING = { seek: 'fill', panel: 'panelFill' };
+
+/** Usa la imagen en la barra de progreso (slot «seek») o de fondo del reproductor («panel»). */
+export async function setImage(file, slot = 'seek') {
+    if (!IMAGE_KEYS[slot]) throw new SkinError('No se puede poner una imagen ahí.');
     if (!file?.type?.startsWith('image/')) throw new SkinError('Elige una imagen (JPG, PNG, WebP o GIF).');
 
     const blob = file.type === 'image/gif' && file.size <= 8 * 1024 * 1024 ? file : await shrink(file);
 
     try {
-        await transact('readwrite', (store) => store.put(blob, IMAGE_KEY));
+        await transact('readwrite', (store) => store.put(blob, IMAGE_KEYS[slot]));
     } catch {
         throw new SkinError('Este navegador no ha podido guardar la imagen. Prueba con una más ligera.');
     }
 
-    showImage(blob);
+    showImage(slot, blob);
 
-    return save({ fill: 'image' });
+    return save({ [FILL_SETTING[slot]]: 'image' });
 }
 
-export async function clearImage() {
+export async function clearImage(slot = 'seek') {
     try {
-        await transact('readwrite', (store) => store.delete(IMAGE_KEY));
+        await transact('readwrite', (store) => store.delete(IMAGE_KEYS[slot]));
     } catch {}
 
-    showImage(null);
+    showImage(slot, null);
 
     const settings = get();
-    if (settings.fill === 'image') return save({ fill: 'theme' });
+    if (settings[FILL_SETTING[slot]] === 'image') return save({ [FILL_SETTING[slot]]: 'theme' });
 
     apply(settings);
 
     return settings;
 }
 
-export const image = () => imageUrl;
+export const image = (slot = 'seek') => images[slot] ?? null;
 
 /* ---------- Pintado ---------- */
 
 function apply(settings = get()) {
-    const fill = settings.fill === 'image' && hasImage
-        ? `url("${imageUrl}") center / cover no-repeat`
+    const fill = settings.fill === 'image' && images.seek
+        ? `url("${images.seek}") center / cover no-repeat`
         : settings.fill === 'color'
             ? settings.color
             : '';
 
+    const panel = settings.panelFill === 'image' && images.panel
+        ? `url("${images.panel}") center / cover no-repeat`
+        : settings.panelFill === 'color'
+            ? settings.panelColor
+            : '';
+    const customButtons = settings.buttonFill === 'color';
+
     const vars = {
+        '--player-bg': panel,
+        '--player-hue': `${settings.panelHue}deg`,
+        '--player-brightness': (settings.panelBrightness / 100).toFixed(2),
+        '--btn-color': customButtons ? settings.buttonColor : '',
+        '--btn-hue': `${settings.buttonHue}deg`,
+        '--btn-strength': `${settings.buttonStrength}%`,
         '--seek-fill': fill,
         '--seek-height': `${settings.height}px`,
         '--seek-track': `${settings.track}%`,
@@ -210,8 +249,12 @@ function apply(settings = get()) {
     }
 
     root.dataset.playerGlass = settings.glass === null ? 'theme' : 'custom';
+    root.dataset.playerPanel = panel === '' ? 'theme' : 'custom';
+    root.dataset.playerButtons = customButtons
+        ? 'color'
+        : settings.buttonHue !== 0 || settings.buttonStrength !== DEFAULTS.buttonStrength ? 'tuned' : 'song';
 
-    window.dispatchEvent(new CustomEvent('onda:player-skin-changed', { detail: { ...settings, image: imageUrl } }));
+    window.dispatchEvent(new CustomEvent('onda:player-skin-changed', { detail: { ...settings, image: images.seek, panelImage: images.panel } }));
 }
 
 /* ---------- Arranque ---------- */
@@ -221,11 +264,12 @@ export async function boot() {
 
     apply();
 
-    try {
-        const blob = await transact('readonly', (store) => store.get(IMAGE_KEY));
-        if (blob) {
-            showImage(blob);
-            apply();
-        }
-    } catch {}
+    for (const slot of Object.keys(IMAGE_KEYS)) {
+        try {
+            const blob = await transact('readonly', (store) => store.get(IMAGE_KEYS[slot]));
+            if (blob) showImage(slot, blob);
+        } catch {}
+    }
+
+    if (images.seek || images.panel) apply();
 }
