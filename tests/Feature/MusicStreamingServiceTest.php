@@ -420,6 +420,20 @@ class MusicStreamingServiceTest extends TestCase
         $this->assertSame(['lucky' => null], app(MusicStreamingService::class)->lookupMany(['lucky' => 'get lucky']));
     }
 
+    public function test_lookup_many_skips_instances_that_failed_recently(): void
+    {
+        config(['music.innertube.enabled' => false]);
+        Http::fake([self::A.'/search*' => Http::response('Bad Gateway', 502), self::B.'/search*' => Http::response('Bad Gateway', 502)]);
+
+        $service = app(MusicStreamingService::class);
+        $service->lookupMany(['lucky' => 'get lucky']);
+        Http::assertSentCount(2);
+
+        // Las dos quedaron en descanso: la siguiente búsqueda no las vuelve a esperar.
+        $this->assertSame(['lucky' => null], $service->lookupMany(['lucky' => 'get lucky']));
+        Http::assertSentCount(2);
+    }
+
     public function test_lookup_many_uses_innertube_when_piped_does_not_find_a_song(): void
     {
         config(['music.innertube.enabled' => true]);

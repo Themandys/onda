@@ -45,6 +45,15 @@ class MusicStreamingService
     /** Búsquedas simultáneas que `lookupMany()` lanza contra una misma instancia. */
     private const LOOKUP_CONCURRENCY = 6;
 
+    /** Búsquedas simultáneas como máximo en `lookupMany()`: así cada instancia tarda como mucho un `timeout`. */
+    private const LOOKUP_MAX_CONCURRENCY = 20;
+
+    /**
+     * Segundos como máximo que `lookupMany()` pasa buscando. Con las instancias
+     * caídas, probarlas todas una tras otra superaba el límite del hosting (504).
+     */
+    private const LOOKUP_BUDGET_SECONDS = 15;
+
     /** Hosts de portadas que se sirven directamente, sin pasar por el proxy de la instancia. */
     private const THUMBNAIL_HOSTS = ['ytimg.com', 'googleusercontent.com', 'ggpht.com'];
 
@@ -247,9 +256,11 @@ class MusicStreamingService
         $found = array_fill_keys(array_keys($queries), null);
         $pending = array_filter(array_map(fn (string $query) => Str::squish($query), $queries));
         $allQueries = $pending;
+        $deadline = microtime(true) + self::LOOKUP_BUDGET_SECONDS;
 
-        foreach ($this->candidates('search', null) as $instance) {
-            if ($pending === []) {
+        // Solo instancias sanas: las que fallaron hace poco descansan su `cooldown`.
+        foreach ($this->candidates('search', null, includeResting: false) as $instance) {
+            if ($pending === [] || microtime(true) + $this->timeout > $deadline) {
                 break;
             }
 
@@ -259,7 +270,7 @@ class MusicStreamingService
                         ->acceptJson()
                         ->get($instance.'/search', ['q' => $query, 'filter' => self::FILTER_SONGS]);
                 }
-            }, self::LOOKUP_CONCURRENCY);
+            }, min(max(count($pending), self::LOOKUP_CONCURRENCY), self::LOOKUP_MAX_CONCURRENCY));
 
             $answered = 0;
 
@@ -286,7 +297,7 @@ class MusicStreamingService
         }
 
         if ($this->innertubeEnabled && in_array(null, $found, true)) {
-            $found = $this->fillLookupResultsViaInnertube($found, $allQueries);
+            $found = $this->fillLookupResultsViaInnertube($found, $allQueries, $deadline);
         }
 
         return $found;
@@ -297,9 +308,10 @@ class MusicStreamingService
      *
      * @param  array<array-key, array{video_id: string, title: string, artist: string, thumbnail_url: string, duration: int}|null>  $found
      * @param  array<array-key, string>  $queries
+     * @param  float  $deadline  momento (microtime) a partir del cual no se lanzan más búsquedas
      * @return array<array-key, array{video_id: string, title: string, artist: string, thumbnail_url: string, duration: int}|null>
      */
-    private function fillLookupResultsViaInnertube(array $found, array $queries): array
+    private function fillLookupResultsViaInnertube(array $found, array $queries, float $deadline): array
     {
         $context = [
             'client' => [
@@ -311,6 +323,10 @@ class MusicStreamingService
         ];
 
         foreach (array_chunk(array_keys(array_filter($found, fn (?array $track) => $track === null)), self::LOOKUP_CONCURRENCY) as $keys) {
+            if (microtime(true) >= $deadline) {
+                break; // lo que falte se busca en la próxima visita
+            }
+
             try {
                 $responses = Http::pool(function (Pool $pool) use ($keys, $queries, $context): void {
                     foreach ($keys as $key) {
@@ -1141,12 +1157,12 @@ class MusicStreamingService
      *
      * @return list<string>
      */
-    private function candidates(string $scope, ?string $avoid): array
+    private function candidates(string $scope, ?string $avoid, bool $includeResting = true): array
     {
         [$resting, $healthy] = collect($this->instances)
             ->partition(fn (string $instance) => Cache::has($this->cooldownKey($scope, $instance)));
 
-        return $healthy->concat($resting)
+        return $healthy->concat($includeResting ? $resting : [])
             ->sortBy(fn (string $instance) => $instance === $avoid ? 1 : 0)
             ->values()
             ->all();

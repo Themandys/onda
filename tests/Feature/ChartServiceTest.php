@@ -156,6 +156,9 @@ class ChartServiceTest extends TestCase
         ]);
 
         $this->assertSame([], app(ChartService::class)->newReleases());
+
+        // La instancia que falló descansa su cooldown; pasado ese rato se vuelve a preguntar.
+        $this->travel(config('music.piped.cooldown') + 1)->seconds();
         $this->assertNotSame([], app(ChartService::class)->newReleases());
     }
 

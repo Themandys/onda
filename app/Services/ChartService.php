@@ -35,6 +35,16 @@ class ChartService
     /** Rondas de búsqueda como máximo al resolver una lista. */
     private const MAX_ROUNDS = 3;
 
+    /**
+     * Segundos como máximo buscando canciones en una misma petición (novedades y
+     * sugerencias juntas), para no pasar del límite del hosting. Lo que falte se
+     * completa en la próxima visita, porque cada canción encontrada se cachea.
+     */
+    private const RESOLVE_BUDGET_SECONDS = 25;
+
+    /** Momento (microtime) en que esta petición deja de buscar canciones nuevas. */
+    private ?float $resolveDeadline = null;
+
     /** La correspondencia entrada → canción no cambia: se guarda un mes. */
     private const MATCH_TTL = 2_592_000;
 
@@ -345,6 +355,8 @@ class ChartService
         $tracks = [];
         $complete = true;
 
+        $this->resolveDeadline ??= microtime(true) + self::RESOLVE_BUDGET_SECONDS;
+
         foreach (array_slice(array_chunk($entries, max(1, $wanted)), 0, self::MAX_ROUNDS) as $round) {
             if (count($tracks) >= $wanted) {
                 break;
@@ -361,6 +373,11 @@ class ChartService
                 } else {
                     $queries[$entry['id']] = trim($entry['title'].' '.$entry['artist']);
                 }
+            }
+
+            if ($queries !== [] && microtime(true) >= $this->resolveDeadline) {
+                $complete = false;
+                $queries = []; // sin tiempo: se usa lo que ya estaba en caché
             }
 
             foreach ($queries === [] ? [] : $this->music->lookupMany($queries) as $id => $track) {
