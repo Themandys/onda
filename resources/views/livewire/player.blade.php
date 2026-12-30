@@ -2310,6 +2310,36 @@
 
     Livewire.on('toast', (payload) => toast(detail(payload).message ?? ''));
 
+    // «Descargar»: las canciones de YouTube abren Downer, el descargador, en
+    // otra pestaña; los archivos que subiste se bajan aquí mismo.
+    document.addEventListener('click', async (event) => {
+        const link = event.target.closest?.('a[download][href*="/download/"]');
+        if (!link || link.dataset.checked === '1') return;
+
+        event.preventDefault();
+        const url = new URL(link.href, location.origin);
+        url.searchParams.set('check', '1');
+
+        const result = await fetch(url, { headers: { Accept: 'application/json' } })
+            .then((response) => response.json())
+            .catch(() => null);
+
+        if (result?.downloader_url) {
+            window.open(result.downloader_url, '_blank', 'noopener');
+            toast('Abriendo Downer para descargar la canción…');
+            return;
+        }
+
+        if (!result) {
+            toast('No se pudo comprobar la canción. Revisa tu conexión.');
+            return;
+        }
+
+        link.dataset.checked = '1';
+        link.click();
+        delete link.dataset.checked;
+    });
+
     Livewire.on('offline-remove-blob', (payload) => {
         const { videoId } = detail(payload);
         if (videoId) {
