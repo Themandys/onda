@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AvatarController;
 use App\Http\Controllers\DownloadController;
 use App\Http\Controllers\LogoutController;
 use App\Http\Controllers\StreamController;
@@ -23,6 +24,10 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 /*
  | Páginas públicas y archivos para buscadores y agentes de IA.
  */
+Route::get('/storage/avatars/{file}', AvatarController::class)
+    ->where('file', '[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|gif)')
+    ->name('avatars.show');
+
 Route::view('/about', 'public.about')->name('about');
 Route::view('/contact', 'public.contact')->name('contact');
 Route::view('/terms', 'public.terms')->name('terms');
