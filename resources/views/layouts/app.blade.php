@@ -28,6 +28,7 @@
         <meta name="referrer" content="same-origin">
 
         <title>{{ isset($title) ? $title.' · ' : '' }}{{ config('app.name') }}</title>
+        @include('partials.seo')
         <link rel="icon" type="image/svg+xml" href="{{ asset('favicon.svg') }}">
         @include('partials.pwa')
 

@@ -20,6 +20,26 @@ use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
+/*
+ | Páginas públicas y archivos para buscadores y agentes de IA.
+ */
+Route::view('/about', 'public.about')->name('about');
+Route::view('/contact', 'public.contact')->name('contact');
+Route::view('/terms', 'public.terms')->name('terms');
+
+Route::get('/llms.txt', fn () => response()
+    ->view('agents.llms')
+    ->header('Content-Type', 'text/markdown; charset=UTF-8'))
+    ->name('llms');
+
+Route::get('/sitemap.xml', fn () => response()
+    ->view('agents.sitemap', [
+        'pages' => array_map(fn (string $name): string => route($name), ['login', 'register', 'about', 'contact', 'terms']),
+        'lastModified' => date('Y-m-d', (int) filemtime(resource_path('views/public/about.blade.php'))),
+    ])
+    ->header('Content-Type', 'application/xml; charset=UTF-8'))
+    ->name('sitemap');
+
 Route::middleware('guest')->group(function () {
     Route::livewire('/login', Login::class)->name('login');
     Route::livewire('/register', Register::class)->name('register');

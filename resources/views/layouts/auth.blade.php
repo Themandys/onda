@@ -12,6 +12,7 @@
 
         <title>{{ isset($title) ? $title.' · ' : '' }}{{ config('app.name') }}</title>
         <link rel="icon" type="image/svg+xml" href="{{ asset('favicon.svg') }}">
+        @include('partials.seo', ['structuredData' => true])
         @include('partials.pwa')
 
         @fonts
@@ -51,6 +52,8 @@
                 </p>
 
                 {{ $slot }}
+
+                @include('partials.public-links')
             </div>
         </main>
     </body>
